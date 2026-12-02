@@ -1,0 +1,22 @@
+{
+  "name": "@guangxia/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "clean:templates": "node scripts/clean-templates.mjs"
+  },
+  "dependencies": {
+    "@guangxia/shared": "workspace:*",
+    "@hono/node-server": "^1.14.2",
+    "hono": "^4.7.10"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.2"
+  }
+}
