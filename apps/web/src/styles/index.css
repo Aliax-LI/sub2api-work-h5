@@ -1,22 +1,22 @@
 @import "tailwindcss";
 
 :root {
-  /* Gallery Porcelain × Obsidian × Shutter Spark */
-  --bg-canvas: #f7f7f9;
+  /* Pure Gallery Monochrome (Chalk × Stone × Carbon Ink) */
+  --bg-canvas: #f7f7f6;
   --bg-surface: #ffffff;
-  --bg-recessed: #eff0f4;
-  --bg-pressed: #e3e5ec;
-  --ink-primary: #14151a;
-  --ink-secondary: #484b56;
-  --ink-muted: #646775;
-  --accent: #f04423;
-  --accent-pressed: #d23416;
-  --accent-ink: #c23014;
-  --accent-soft: #fff1ee;
-  --obsidian: #14151a;
-  --obsidian-pressed: #252730;
-  --border-subtle: rgba(20, 21, 26, 0.07);
-  --border-strong: rgba(20, 21, 26, 0.14);
+  --bg-recessed: #efefee;
+  --bg-pressed: #e4e4e2;
+  --ink-primary: #121212;
+  --ink-secondary: #4d4d4b;
+  --ink-muted: #666663;
+  --accent: #121212;
+  --accent-pressed: #292928;
+  --accent-ink: #1c1c1b;
+  --accent-soft: #f2f1ee;
+  --obsidian: #121212;
+  --obsidian-pressed: #292928;
+  --border-subtle: rgba(18, 18, 18, 0.07);
+  --border-strong: rgba(18, 18, 18, 0.16);
   --status-success: #047857;
   --status-success-soft: #ecfdf5;
   --status-warning: #92400e;
@@ -24,16 +24,16 @@
   --status-danger: #be123c;
 
   /* Tactile elevations */
-  --shadow-card: 0 2px 8px rgba(20, 21, 26, 0.04), 0 1px 2px rgba(20, 21, 26, 0.05);
+  --shadow-card: 0 2px 8px rgba(18, 18, 18, 0.035), 0 1px 2px rgba(18, 18, 18, 0.045);
   --shadow-composer:
-    0 10px 28px rgba(20, 21, 26, 0.07),
-    0 2px 6px rgba(20, 21, 26, 0.04),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    0 10px 28px rgba(18, 18, 18, 0.065),
+    0 2px 6px rgba(18, 18, 18, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
   --shadow-composer-focus:
-    0 14px 36px rgba(20, 21, 26, 0.11),
-    0 4px 10px rgba(240, 68, 35, 0.08),
+    0 14px 36px rgba(18, 18, 18, 0.11),
+    0 3px 10px rgba(18, 18, 18, 0.06),
     inset 0 1px 0 rgba(255, 255, 255, 1);
-  --shadow-float: 0 16px 40px rgba(20, 21, 26, 0.14), 0 4px 12px rgba(20, 21, 26, 0.06);
+  --shadow-float: 0 18px 44px rgba(18, 18, 18, 0.14), 0 4px 12px rgba(18, 18, 18, 0.06);
 
   /* Motion */
   --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
@@ -53,7 +53,7 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #eaecf1;
+    background-color: #ecece9;
     color: var(--ink-primary);
     font-family:
       "Manrope",
@@ -77,13 +77,13 @@
   }
 
   ::selection {
-    background: rgba(240, 68, 35, 0.16);
+    background: rgba(18, 18, 18, 0.14);
     color: var(--ink-primary);
   }
 
   input,
   textarea {
-    caret-color: var(--accent);
+    caret-color: var(--ink-primary);
   }
 
   button,
@@ -96,9 +96,8 @@
 
   button:focus-visible,
   a:focus-visible,
-  input:focus-visible,
-  textarea:focus-visible {
-    box-shadow: 0 0 0 2px rgba(240, 68, 35, 0.38);
+  select:focus-visible {
+    box-shadow: 0 0 0 2px rgba(18, 18, 18, 0.28);
   }
 }
 
@@ -136,28 +135,31 @@
     height: min(880px, calc(100dvh - 32px));
     margin-top: max(16px, calc((100dvh - 880px) / 2));
     border-radius: 32px;
-    border: 1px solid rgba(20, 21, 26, 0.1);
-    box-shadow: 0 24px 64px rgba(20, 21, 26, 0.14);
+    border: 1px solid rgba(18, 18, 18, 0.1);
+    box-shadow: 0 24px 64px rgba(18, 18, 18, 0.13);
   }
 }
 
 .glass-bar {
-  background-color: rgba(247, 247, 249, 0.84);
+  background-color: rgba(247, 247, 246, 0.88);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
 }
 
 .glass-surface {
-  background-color: rgba(255, 255, 255, 0.92);
+  background-color: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
 }
 
 .press-scale {
-  transition: transform var(--dur-fast) var(--ease-out-expo), background-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+  transition:
+    transform var(--dur-fast) var(--ease-out-expo),
+    background-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
 }
 .press-scale:active {
-  transform: scale(0.965);
+  transform: scale(0.97);
 }
 
 /* Keyframes */
@@ -249,11 +251,11 @@
 .shimmer-develop {
   background: linear-gradient(
     110deg,
-    #eff0f4 25%,
-    #f9fafc 45%,
-    #fff1ee 50%,
-    #f9fafc 55%,
-    #eff0f4 75%
+    #efefee 25%,
+    #fafafa 48%,
+    #ffffff 50%,
+    #fafafa 52%,
+    #efefee 75%
   );
   background-size: 220% 100%;
   animation: develop-shimmer 1.8s ease-in-out infinite;

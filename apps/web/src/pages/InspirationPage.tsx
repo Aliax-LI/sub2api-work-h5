@@ -1,49 +1,172 @@
-import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Heart, Search, X } from 'lucide-react'
-import { INSPIRATION_CATEGORIES, type TemplateCategoryId } from '@guangxia/shared'
+import {
+  INSPIRATION_CATEGORIES,
+  type InspirationItem,
+  type TemplateCategoryId,
+} from '@guangxia/shared'
 import { useAppStore } from '../stores/useAppStore'
 import { TabBar } from '../components/TabBar'
+import {
+  getCachedImageRatio,
+  recordImageDimensions,
+} from '../lib/imageRatioCache'
+
+const VALID_CATEGORIES = new Set<string>(
+  INSPIRATION_CATEGORIES.map((c) => c.id),
+)
+
+interface InspirationMasonryCardProps {
+  item: InspirationItem
+  onOpenDetail: () => void
+  onToggleLike: () => void
+}
+
+function InspirationMasonryCard({
+  item,
+  onOpenDetail,
+  onToggleLike,
+}: InspirationMasonryCardProps) {
+  const cachedRatio = getCachedImageRatio(item.coverUrl)
+  const [loaded, setLoaded] = useState(Boolean(cachedRatio))
+
+  return (
+    <article className="space-y-1.5 anim-card-in">
+      <button
+        type="button"
+        onClick={onOpenDetail}
+        style={
+          !loaded && cachedRatio
+            ? { aspectRatio: `${cachedRatio}` }
+            : undefined
+        }
+        className={`block w-full rounded-[16px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] press-scale ${
+          !loaded && !cachedRatio ? 'min-h-[168px] shimmer-develop' : ''
+        }`}
+      >
+        <img
+          src={item.coverUrl}
+          alt={item.title}
+          loading="lazy"
+          onLoad={(e) => {
+            const img = e.currentTarget
+            recordImageDimensions(
+              item.coverUrl,
+              img.naturalWidth,
+              img.naturalHeight,
+            )
+            setLoaded(true)
+          }}
+          onError={() => setLoaded(true)}
+          className={`w-full h-auto max-h-[380px] object-contain block mx-auto transition-opacity duration-200 ${
+            loaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      </button>
+
+      <div className="px-0.5">
+        <button
+          type="button"
+          onClick={onOpenDetail}
+          className="block w-full text-left text-[13px] font-medium text-[var(--ink-primary)] line-clamp-1"
+        >
+          {item.title}
+        </button>
+        <div className="flex items-center justify-between gap-2 -mr-1.5">
+          <span className="text-[12px] text-[var(--ink-muted)] truncate">
+            {item.authorName}
+          </span>
+          <button
+            type="button"
+            onClick={onToggleLike}
+            className="min-h-9 min-w-11 px-1.5 flex items-center justify-end gap-1 text-[12px] text-[var(--ink-secondary)] shrink-0 tabular-nums"
+            aria-label="点赞"
+          >
+            <Heart
+              size={14}
+              className={item.liked ? 'fill-[#E11D48] text-[#E11D48]' : ''}
+            />
+            {(item.liked || item.source === 'community') && (
+              <span
+                className={item.liked ? 'text-[var(--accent-ink)] font-medium' : ''}
+              >
+                {item.likesCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+    </article>
+  )
+}
 
 export function InspirationPage() {
   const navigate = useNavigate()
-  const { inspirationItems, toggleLikeItem } = useAppStore()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const {
+    inspirationItems,
+    inspirationLoading,
+    inspirationHasMore,
+    loadInspirationFeed,
+    toggleLikeItem,
+  } = useAppStore()
 
-  const [keyword, setKeyword] = useState('')
-  const [activeCategory, setActiveCategory] = useState<TemplateCategoryId>('all')
+  const initialCatRaw = searchParams.get('cat') || 'all'
+  const initialCat: TemplateCategoryId = VALID_CATEGORIES.has(initialCatRaw)
+    ? (initialCatRaw as TemplateCategoryId)
+    : 'all'
+  const initialQ = searchParams.get('q') || ''
 
-  const filtered = useMemo(() => {
-    const q = keyword.trim().toLowerCase()
-    return inspirationItems.filter((item) => {
-      if (activeCategory === 'community' && item.source !== 'community') return false
-      if (
-        activeCategory !== 'all' &&
-        activeCategory !== 'community' &&
-        item.category !== activeCategory
-      ) {
-        return false
-      }
-      if (q) {
-        const hay = `${item.title} ${item.tags.join(' ')} ${item.authorName}`.toLowerCase()
-        if (!hay.includes(q)) return false
-      }
-      return true
-    })
-  }, [inspirationItems, activeCategory, keyword])
+  const [keyword, setKeyword] = useState(initialQ)
+  const [activeCategory, setActiveCategory] =
+    useState<TemplateCategoryId>(initialCat)
+  const [page, setPage] = useState(1)
+
+  const syncUrlParams = (cat: TemplateCategoryId, q: string) => {
+    const next = new URLSearchParams()
+    if (cat !== 'all') next.set('cat', cat)
+    if (q.trim()) next.set('q', q.trim())
+    setSearchParams(next, { replace: true })
+  }
+
+  useEffect(() => {
+    setPage(1)
+    syncUrlParams(activeCategory, keyword)
+    const timer = window.setTimeout(() => {
+      void loadInspirationFeed({
+        category: activeCategory,
+        q: keyword.trim(),
+        page: 1,
+        append: false,
+      })
+    }, keyword.trim() ? 240 : 0)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCategory, keyword, loadInspirationFeed])
+
+  const filtered = inspirationItems
 
   const [leftCol, rightCol] = useMemo(() => {
-    const left: typeof filtered = []
-    const right: typeof filtered = []
+    const left: InspirationItem[] = []
+    const right: InspirationItem[] = []
     let lh = 0
     let rh = 0
     for (const item of filtered) {
-      const weight = 1 / (item.aspectRatio || 1.25)
+      const realRatio = getCachedImageRatio(item.coverUrl)
+      // height / width weight + compact footer height weight
+      const heightOverWidth = realRatio
+        ? Math.min(2.2, Math.max(0.5, 1 / realRatio))
+        : item.aspectRatio > 0
+          ? item.aspectRatio
+          : 1.3
+      const cardWeight = heightOverWidth + 0.28
       if (lh <= rh) {
         left.push(item)
-        lh += weight
+        lh += cardWeight
       } else {
         right.push(item)
-        rh += weight
+        rh += cardWeight
       }
     }
     return [left, right]
@@ -108,78 +231,66 @@ export function InspirationPage() {
         </div>
       </header>
 
-      {/* 双列错落瀑布流 */}
+      {/* 自适应原图比例双列瀑布流 */}
       <main className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3.5 py-3.5">
         {filtered.length === 0 ? (
           <div className="py-20 text-center space-y-3">
-            <p className="text-[15px] font-semibold text-[var(--ink-primary)]">没有找到匹配灵感</p>
-            <button
-              type="button"
-              onClick={() => {
-                setKeyword('')
-                setActiveCategory('all')
-              }}
-              className="h-11 px-5 rounded-full bg-[var(--obsidian)] text-white text-[13px] font-semibold press-scale"
-            >
-              回到精选
-            </button>
+            <p className="text-[15px] font-semibold text-[var(--ink-primary)]">
+              {inspirationLoading
+                ? '正在加载灵感作品…'
+                : activeCategory === 'community' && !keyword.trim()
+                  ? '广场暂无用户发布的作品'
+                  : '没有找到匹配灵感'}
+            </p>
+            {!inspirationLoading && (activeCategory !== 'community' || Boolean(keyword.trim())) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setKeyword('')
+                  setActiveCategory('all')
+                }}
+                className="h-11 px-5 rounded-full bg-[var(--obsidian)] text-white text-[13px] font-semibold press-scale"
+              >
+                回到精选
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3 pb-4">
+          <div className="grid grid-cols-2 gap-3 pb-4 items-start">
             {[leftCol, rightCol].map((col, colIdx) => (
-              <div key={colIdx} className="space-y-4">
+              <div key={colIdx} className="space-y-3.5">
                 {col.map((item) => (
-                  <article key={item.id} className="space-y-1.5 anim-card-in">
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/inspiration/${item.id}`)}
-                      className="block w-full rounded-[16px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] press-scale"
-                      style={{ aspectRatio: `${item.aspectRatio}` }}
-                    >
-                      <img
-                        src={item.coverUrl}
-                        alt={item.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                    </button>
-
-                    <div className="px-0.5">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/inspiration/${item.id}`)}
-                        className="block w-full text-left text-[13px] font-medium text-[var(--ink-primary)] line-clamp-1"
-                      >
-                        {item.title}
-                      </button>
-                      <div className="flex items-center justify-between gap-2 -mr-1.5">
-                        <span className="text-[12px] text-[var(--ink-muted)] truncate">
-                          {item.authorName}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => toggleLikeItem(item.id)}
-                          className="min-h-9 min-w-11 px-1.5 flex items-center justify-end gap-1 text-[12px] text-[var(--ink-secondary)] shrink-0 tabular-nums"
-                          aria-label="点赞"
-                        >
-                          <Heart
-                            size={14}
-                            className={item.liked ? 'fill-[var(--accent)] text-[var(--accent-ink)]' : ''}
-                          />
-                          {(item.liked || item.source === 'community') && (
-                            <span
-                              className={item.liked ? 'text-[var(--accent-ink)] font-medium' : ''}
-                            >
-                              {item.likesCount}
-                            </span>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </article>
+                  <InspirationMasonryCard
+                    key={item.id}
+                    item={item}
+                    onOpenDetail={() => navigate(`/inspiration/${item.id}`)}
+                    onToggleLike={() => toggleLikeItem(item.id)}
+                  />
                 ))}
               </div>
             ))}
+          </div>
+        )}
+
+        {filtered.length > 0 && inspirationHasMore && (
+          <div className="pt-2 pb-6 flex justify-center">
+            <button
+              type="button"
+              disabled={inspirationLoading}
+              onClick={() => {
+                const nextPage = page + 1
+                setPage(nextPage)
+                void loadInspirationFeed({
+                  category: activeCategory,
+                  q: keyword.trim(),
+                  page: nextPage,
+                  append: true,
+                })
+              }}
+              className="h-10 px-5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] text-[13px] font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] press-scale"
+            >
+              {inspirationLoading ? '加载中…' : '加载更多灵感'}
+            </button>
           </div>
         )}
       </main>

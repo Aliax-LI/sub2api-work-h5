@@ -5,7 +5,8 @@ dev-dist/
 .env.local
 .env.*.local
 .DS_Store
-data/uploads/
+data/
 *.log
 .turbo/
 .vite/
+*.tsbuildinfo

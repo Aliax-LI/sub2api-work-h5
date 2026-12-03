@@ -8,7 +8,7 @@ const STYLE_OPTIONS = INSPIRATION_STYLE_TAGS.filter((t) => t !== '全部').slice
 
 export function ProfileEditPage() {
   const navigate = useNavigate()
-  const { user, updateProfile, logout, showToast } = useAppStore()
+  const { user, updateProfile, uploadAvatar, logout, showToast } = useAppStore()
   const [nickname, setNickname] = useState(user.nickname)
   const [bio, setBio] = useState(user.bio)
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl)
@@ -21,8 +21,8 @@ export function ProfileEditPage() {
     )
   }
 
-  const handleSave = () => {
-    updateProfile({
+  const handleSave = async () => {
+    await updateProfile({
       nickname: nickname.trim() || user.nickname,
       bio: bio.trim(),
       avatarUrl,
@@ -63,14 +63,14 @@ export function ProfileEditPage() {
             type="file"
             accept="image/*"
             className="hidden"
-            onChange={(e) => {
+            onChange={async (e) => {
               const f = e.target.files?.[0]
               if (!f) return
-              const reader = new FileReader()
-              reader.onload = () => {
-                if (typeof reader.result === 'string') setAvatarUrl(reader.result)
+              const uploaded = await uploadAvatar(f)
+              if (uploaded) {
+                setAvatarUrl(uploaded)
+                showToast('头像已更新', 'success')
               }
-              reader.readAsDataURL(f)
             }}
           />
           <button
@@ -141,7 +141,7 @@ export function ProfileEditPage() {
                     onClick={() => toggleStyle(tag)}
                     className={`px-3 h-10 rounded-full text-[12px] font-semibold press-scale ${
                       active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] border border-[rgba(240,68,35,0.28)]'
+                        ? 'bg-[var(--obsidian)] text-white border border-[var(--obsidian)]'
                         : 'bg-[var(--bg-recessed)] text-[var(--ink-secondary)] border border-transparent'
                     }`}
                   >

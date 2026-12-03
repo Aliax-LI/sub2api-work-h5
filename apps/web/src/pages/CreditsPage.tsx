@@ -10,9 +10,14 @@ export function CreditsPage() {
   const [params] = useSearchParams()
   const logsSectionRef = useRef<HTMLElement | null>(null)
 
-  const { account, logs, redeemCode, showToast } = useAppStore()
+  const { account, logs, redeemCode, refreshAccountAndLogs, showToast } = useAppStore()
   const [code, setCode] = useState('')
+  const [redeeming, setRedeeming] = useState(false)
   const [filter, setFilter] = useState<LogFilter>('all')
+
+  useEffect(() => {
+    void refreshAccountAndLogs()
+  }, [refreshAccountAndLogs])
 
   useEffect(() => {
     if (params.get('tab') === 'logs') {
@@ -26,8 +31,11 @@ export function CreditsPage() {
     return l.kind === filter
   })
 
-  const handleRedeem = () => {
-    const res = redeemCode(code)
+  const handleRedeem = async () => {
+    if (redeeming) return
+    setRedeeming(true)
+    const res = await redeemCode(code)
+    setRedeeming(false)
     showToast(res.message, res.ok ? 'success' : 'danger')
     if (res.ok) setCode('')
   }

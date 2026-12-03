@@ -24,6 +24,7 @@ export function ProfilePage() {
     account,
     works,
     inspirationItems,
+    favoritedItemsList,
     setPwaSheetOpen,
     openPublishSheet,
     deleteWork,
@@ -36,10 +37,15 @@ export function ProfilePage() {
     () => inspirationItems.filter((i) => i.source === 'community' && i.isMine),
     [inspirationItems],
   )
-  const favoritedItems = useMemo(
-    () => inspirationItems.filter((i) => i.favorited),
-    [inspirationItems],
-  )
+  const favoritedItems = useMemo(() => {
+    const map = new Map<string, (typeof inspirationItems)[number]>()
+    for (const it of favoritedItemsList) map.set(it.id, it)
+    for (const it of inspirationItems) {
+      if (it.favorited) map.set(it.id, it)
+      else map.delete(it.id)
+    }
+    return Array.from(map.values())
+  }, [favoritedItemsList, inspirationItems])
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-canvas)]">
@@ -57,7 +63,7 @@ export function ProfilePage() {
             <img
               src={user.avatarUrl}
               alt={user.nickname}
-              className="w-13 h-13 rounded-full object-cover border border-[var(--border-strong)] shrink-0"
+              className="w-13 h-13 rounded-full object-cover object-top border border-[var(--border-strong)] shrink-0"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1">
@@ -233,11 +239,11 @@ export function ProfilePage() {
                 <p className="text-[14px] font-medium text-[var(--ink-secondary)]">暂无作品</p>
               </div>
             ) : (
-              <div className="grid grid-cols-3 gap-2">
+              <div aria-label="个人作品列表" className="grid grid-cols-3 gap-2">
                 {works.map((w) => (
                   <div
                     key={w.id}
-                    className="relative aspect-square rounded-[14px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)]"
+                    className="relative aspect-[3/4] rounded-[14px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)]"
                   >
                     <button
                       type="button"
@@ -248,7 +254,7 @@ export function ProfilePage() {
                         src={w.thumbUrl}
                         alt=""
                         loading="lazy"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover object-top"
                       />
                     </button>
 
@@ -302,9 +308,9 @@ export function ProfilePage() {
                     key={p.id}
                     type="button"
                     onClick={() => navigate(`/inspiration/${p.id}`)}
-                    className="relative aspect-square rounded-[14px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)]"
+                    className="relative aspect-[3/4] rounded-[14px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)]"
                   >
-                    <img src={p.coverUrl} alt={p.title} className="w-full h-full object-cover" />
+                    <img src={p.coverUrl} alt={p.title} className="w-full h-full object-cover object-top" />
                     <span className="absolute bottom-1 left-1 right-1 px-1.5 py-0.5 rounded bg-black/60 text-[12px] text-white truncate text-left">
                       {p.title}
                     </span>
@@ -325,9 +331,9 @@ export function ProfilePage() {
                     key={fav.id}
                     type="button"
                     onClick={() => navigate(`/inspiration/${fav.id}`)}
-                    className="relative aspect-square rounded-[14px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)]"
+                    className="relative aspect-[3/4] rounded-[14px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)]"
                   >
-                    <img src={fav.coverUrl} alt={fav.title} className="w-full h-full object-cover" />
+                    <img src={fav.coverUrl} alt={fav.title} className="w-full h-full object-cover object-top" />
                   </button>
                 ))}
               </div>

@@ -13,6 +13,7 @@ export function SettingsPage() {
     groups,
     availableImageModels,
     switchGroup,
+    syncDedicatedKey,
     updatePreferences,
     setPwaSheetOpen,
     showToast,
@@ -93,8 +94,8 @@ export function SettingsPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => showToast('已同步最新密钥与分组', 'success')}
-                  className="h-8 px-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--ink-primary)] flex items-center gap-1 shrink-0"
+                  onClick={() => void syncDedicatedKey()}
+                  className="h-8 px-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--ink-primary)] flex items-center gap-1 shrink-0 press-scale"
                 >
                   <RefreshCw size={12} />
                   <span>同步</span>

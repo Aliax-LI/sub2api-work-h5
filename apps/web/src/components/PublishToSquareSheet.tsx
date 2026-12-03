@@ -65,7 +65,7 @@ export function PublishToSquareSheet() {
           onClick={handleSubmit}
           className="w-full h-12 rounded-[14px] bg-[var(--obsidian)] text-white text-[14px] font-semibold flex items-center justify-center gap-2 press-scale"
         >
-          <Sparkles className="w-4 h-4 text-[#FF8C75]" />
+          <Sparkles className="w-4 h-4 text-[#E6C57B]" />
           <span>确认发布作品</span>
         </button>
       }
@@ -165,7 +165,7 @@ export function PublishToSquareSheet() {
                     onClick={() => toggleTag(tag)}
                     className={`h-10 px-3 rounded-full text-[12px] font-semibold flex items-center gap-1 transition-colors press-scale ${
                       active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] border border-[rgba(240,68,35,0.28)]'
+                        ? 'bg-[var(--obsidian)] text-white border border-[var(--obsidian)]'
                         : 'bg-[var(--bg-recessed)] text-[var(--ink-secondary)]'
                     }`}
                   >

@@ -45,8 +45,8 @@ export function TabBar() {
               </span>
               <span
                 aria-hidden="true"
-                className={`mt-0.5 h-1 rounded-full transition-all duration-200 ease-[var(--ease-out-expo)] ${
-                  active ? 'w-3.5 bg-[var(--accent)] opacity-100' : 'w-0 opacity-0'
+                className={`mt-0.5 h-[3px] rounded-full transition-all duration-200 ease-[var(--ease-out-expo)] ${
+                  active ? 'w-4 bg-[var(--obsidian)] opacity-100' : 'w-0 opacity-0'
                 }`}
               />
             </button>

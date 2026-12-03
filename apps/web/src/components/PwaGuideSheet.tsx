@@ -90,7 +90,7 @@ export function PwaGuideSheet() {
         />
 
         {detected.isWeChat && (
-          <div className="px-3.5 py-2.5 rounded-[14px] bg-[var(--accent-soft)] border border-[rgba(240,68,35,0.2)] text-[12px] font-medium text-[var(--accent-ink)]">
+          <div className="px-3.5 py-2.5 rounded-[14px] bg-[var(--accent-soft)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--ink-primary)]">
             若当前在微信内打开，请先点右上角「···」选择在浏览器中打开，再添加到主屏幕。
           </div>
         )}

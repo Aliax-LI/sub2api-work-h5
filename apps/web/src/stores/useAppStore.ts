@@ -15,313 +15,90 @@ import type {
   UserProfile,
   WorkItem,
 } from '@guangxia/shared'
-import curatedRaw from '../data/curatedTemplates.json'
+import {
+  getCachedImageRatio,
+  inferAspectRatioId,
+} from '../lib/imageRatioCache'
+import {
+  cancelImageTaskApi,
+  createImageTaskApi,
+  deleteSessionApi,
+  deleteWorkApi,
+  fetchAccountLogsApi,
+  fetchAccountSummaryApi,
+  fetchAuthSessionApi,
+  fetchFavoritesApi,
+  fetchInspirationDetailApi,
+  fetchInspirationFeedApi,
+  fetchSessionsApi,
+  fetchWorksApi,
+  loginApi,
+  logoutApi,
+  patchProfileApi,
+  pollImageTaskApi,
+  publishCommunityPostApi,
+  redeemCodeApi,
+  registerApi,
+  restoreCommunityPostApi,
+  restoreSessionApi,
+  restoreWorkApi,
+  retryImageOutputApi,
+  saveWorkApi,
+  sendVerifyCodeApi,
+  setStoredToken,
+  streamAssistantChatApi,
+  switchGroupApi,
+  syncDedicatedKeyApi,
+  toggleFavoriteApi,
+  toggleLikeApi,
+  unpublishCommunityPostApi,
+  uploadAvatarFileApi,
+  uploadReferenceFileApi,
+} from '../lib/api'
 
-interface CuratedRawItem {
-  id: number
-  title: string
-  description: string
-  prompt: string
-  coverUrl: string
-  requiresImage: boolean
-  category: Exclude<TemplateCategoryId, 'all' | 'community'>
-  tags: string[]
-  authorName: string
-  aspectRatio: number
-  likesCount: number
+const guestUser: UserProfile = {
+  id: 'guest',
+  sub2apiUserId: 0,
+  email: '未登录',
+  nickname: '未登录访客',
+  avatarUrl: '/icon.svg',
+  bio: '登录后同步云端作品、会话与创作积分',
+  styleTags: ['人像写真', '复古胶片'],
+  role: 'user',
+  preferences: {
+    defaultImageModel: 'gpt-image-2.5',
+    defaultRatio: '3:4',
+    defaultQuality: 'high',
+    defaultCount: 1,
+    autoSaveWorks: true,
+    watermarkFreeDownload: true,
+  },
+  boundKeyName: '光匣',
+  boundKeyMasked: '登录后自动绑定',
+  boundGroupId: 12,
+  boundGroupName: '限时特价',
+  boundGroupAllowsImage: true,
 }
 
-const initialTemplates: InspirationItem[] = (curatedRaw as CuratedRawItem[]).map((t) => ({
-  id: `tpl-${t.id}`,
-  source: 'template',
-  title: t.title,
-  description: t.description,
-  prompt: t.prompt,
-  coverUrl: t.coverUrl,
-  requiresImage: t.requiresImage,
-  showPrompt: true,
-  category: t.category,
-  tags: t.tags,
-  authorName: t.authorName,
-  aspectRatio: t.aspectRatio,
-  likesCount: t.likesCount,
-  liked: false,
-  favorited: false,
-  model: 'gpt-image-2.5',
-  size: '3:4',
-}))
+const guestAccount: AccountSummary = {
+  creditsBalance: 0,
+  usageCount: 0,
+  totalCostCredits: 0,
+  groupId: 12,
+  groupName: '限时特价',
+  allowsImage: true,
+}
 
-const sampleParkOriginal =
-  initialTemplates.find((i) => i.id === 'tpl-4648')?.coverUrl ||
-  initialTemplates[4]?.coverUrl ||
-  initialTemplates[0]?.coverUrl ||
-  ''
-const sampleParkResult =
-  initialTemplates.find((i) => i.id === 'tpl-30224')?.coverUrl ||
-  initialTemplates[0]?.coverUrl ||
-  ''
-const samplePortraitB = initialTemplates[3]?.coverUrl || initialTemplates[0]?.coverUrl || ''
-const sampleProduct =
-  initialTemplates.find((i) => i.category === 'product')?.coverUrl ||
-  initialTemplates[0]?.coverUrl ||
-  ''
-const sampleFilm = initialTemplates.find((i) => i.category === 'film')?.coverUrl || samplePortraitB
-const sampleFood =
-  initialTemplates.find((i) => i.category === 'food')?.coverUrl || initialTemplates[0]?.coverUrl || ''
-
-const initialCommunityPosts: InspirationItem[] = [
-  {
-    id: 'post-seed-1',
-    source: 'community',
-    title: '公园午后阳光胶片人像',
-    description: '自然窗光色调配轻微胶片颗粒，保留真实五官神态。',
-    prompt:
-      '保留人物原有五官与服装，转换为 35mm 柯达胶片人像，午后暖金色自然光影与柔和散景。',
-    coverUrl: sampleParkResult,
-    requiresImage: true,
-    showPrompt: true,
-    category: 'portrait',
-    tags: ['人像写真', '复古胶片'],
-    authorName: '林夕',
-    isMine: true,
-    aspectRatio: 1.33,
-    likesCount: 42,
-    remixesCount: 19,
-    liked: true,
-    favorited: false,
-    model: 'gpt-image-2.5',
-    size: '3:4',
-    createdAt: '今天 10:30',
-  },
-  {
-    id: 'post-seed-2',
-    source: 'community',
-    title: '极简高尔夫俱乐部海报大片',
-    description: '室外草地随手拍直出杂志感高级构图。',
-    prompt: '杂志级户外运动时尚大片，柔和日光，低饱和高级色调与干净构图。',
-    coverUrl: sampleProduct,
-    requiresImage: true,
-    showPrompt: true,
-    category: 'product',
-    tags: ['产品棚拍', '时尚大片'],
-    authorName: '阿泽影像',
-    isMine: false,
-    aspectRatio: 1.15,
-    likesCount: 86,
-    remixesCount: 31,
-    liked: false,
-    favorited: true,
-    model: 'gpt-image-2.5',
-    size: '1:1',
-    createdAt: '昨天 19:20',
-  },
-  {
-    id: 'post-seed-3',
-    source: 'community',
-    title: '手冲咖啡馆暖光生活志',
-    description: '周末探店顺手拍，奶油日系色调直出。',
-    prompt: '日系咖啡馆自然窗光摄影，低饱和奶油米白色调，食物与杯具细节锐利，柔和虚化背景。',
-    coverUrl: sampleFood,
-    requiresImage: false,
-    showPrompt: true,
-    category: 'food',
-    tags: ['美食摄影', '柔和光影'],
-    authorName: '白昼记',
-    isMine: false,
-    aspectRatio: 1.25,
-    likesCount: 53,
-    remixesCount: 14,
-    liked: false,
-    favorited: false,
-    model: 'gpt-image-2.5',
-    size: '3:4',
-    createdAt: '2 天前',
-  },
-]
-
-const initialWorks: WorkItem[] = [
-  {
-    id: 'work-1',
-    imageUrl: sampleParkResult,
-    thumbUrl: sampleParkResult,
-    originalUrl: sampleParkOriginal,
-    prompt: '保留人物原有五官与服装，转换为 35mm 柯达胶片人像，午后暖金色自然光影。',
-    model: 'gpt-image-2.5',
-    size: '3:4',
-    aspectRatio: 1.33,
-    publishedPostId: 'post-seed-1',
-    createdAt: '今天 10:24',
-  },
-  {
-    id: 'work-2',
-    imageUrl: sampleProduct,
-    thumbUrl: sampleProduct,
-    prompt: '极简杂志户外造型大片，柔和日光与克制低饱和影调。',
-    model: 'gpt-image-2.5',
-    size: '1:1',
-    aspectRatio: 1.0,
-    publishedPostId: null,
-    createdAt: '昨天 18:05',
-  },
-  {
-    id: 'work-3',
-    imageUrl: sampleFilm,
-    thumbUrl: sampleFilm,
-    prompt: '传统服饰电影感人像，深邃影调与柔和伦勃朗光。',
-    model: 'gpt-image-2.5',
-    size: '3:4',
-    aspectRatio: 1.33,
-    publishedPostId: null,
-    createdAt: '昨天 14:12',
-  },
-  {
-    id: 'work-4',
-    imageUrl: initialTemplates[1]?.coverUrl || samplePortraitB,
-    thumbUrl: initialTemplates[1]?.coverUrl || samplePortraitB,
-    prompt: '真人自拍转为手绘卡通双人互动头像，柔和奶油背景。',
-    model: 'gpt-image-2.5',
-    size: '1:1',
-    aspectRatio: 1.0,
-    publishedPostId: null,
-    createdAt: '3 天前',
-  },
-  {
-    id: 'work-5',
-    imageUrl: initialTemplates[2]?.coverUrl || sampleFilm,
-    thumbUrl: initialTemplates[2]?.coverUrl || sampleFilm,
-    prompt: '精细石墨铅笔素描肖像，细腻纸纹与光影明暗过渡。',
-    model: 'gpt-image-2.5',
-    size: '3:4',
-    aspectRatio: 1.33,
-    publishedPostId: null,
-    createdAt: '4 天前',
-  },
-  {
-    id: 'work-6',
-    imageUrl: sampleFood,
-    thumbUrl: sampleFood,
-    prompt: '现代咖啡馆木桌食品托盘俯拍，晨光斜射质感。',
-    model: 'gpt-image-2.5',
-    size: '4:3',
-    aspectRatio: 0.85,
-    publishedPostId: null,
-    createdAt: '5 天前',
-  },
-]
-
-const initialSessions: ChatSessionItem[] = [
-  {
-    id: 'sess-empty-1',
-    kind: 'image',
-    title: '新创作',
+function makeLocalEmptySession(kind: SessionKind = 'image'): ChatSessionItem {
+  return {
+    id: `local-${kind}-${Date.now()}`,
+    kind,
+    title: kind === 'image' ? '新创作' : '新助手',
     messageCount: 0,
     updatedAt: '刚刚',
     messages: [],
-  },
-  {
-    id: 'sess-demo-image',
-    kind: 'image',
-    title: '公园午后胶片人像',
-    coverUrl: sampleParkResult,
-    messageCount: 2,
-    updatedAt: '今天 10:24',
-    messages: [
-      {
-        id: 'm-1',
-        role: 'user',
-        text: '保留人物神态，换成温暖的午后胶片质感，浅景深',
-        refImages: [sampleParkOriginal],
-        createdAt: '10:23',
-      },
-      {
-        id: 'm-2',
-        role: 'assistant',
-        text: '',
-        model: 'gpt-image-2.5',
-        size: '3:4',
-        costCredits: 0.4,
-        outputs: [
-          {
-            id: 'out-1',
-            status: 'ready',
-            imageUrl: sampleParkResult,
-            originalUrl: sampleParkOriginal,
-            workId: 'work-1',
-            publishedPostId: 'post-seed-1',
-            prompt: '保留人物神态，换成温暖的午后胶片质感，浅景深',
-            model: 'gpt-image-2.5',
-            size: '3:4',
-          },
-          {
-            id: 'out-2',
-            status: 'ready',
-            imageUrl: sampleFilm,
-            originalUrl: sampleParkOriginal,
-            workId: 'work-3',
-            publishedPostId: null,
-            prompt: '保留人物神态，换成温暖的午后胶片质感，浅景深',
-            model: 'gpt-image-2.5',
-            size: '3:4',
-          },
-        ],
-        createdAt: '10:24',
-      },
-    ],
-  },
-  {
-    id: 'sess-demo-assistant',
-    kind: 'assistant',
-    title: '咖啡馆电影色调润色',
-    messageCount: 2,
-    updatedAt: '今天 09:40',
-    messages: [
-      {
-        id: 'ma-1',
-        role: 'user',
-        text: '把日常咖啡馆照片改成王家卫电影氛围',
-        refImages: [sampleFood],
-        createdAt: '09:39',
-      },
-      {
-        id: 'ma-2',
-        role: 'assistant',
-        text: '为你准备了 2 套画面方案：',
-        costCredits: 0.02,
-        recipes: [
-          {
-            id: 'rcp-1',
-            badge: '暖绿霓虹',
-            title: '重庆森林 · 暗调咖啡馆',
-            prompt:
-              '保留原图构图与主体，重塑为 90 年代香港电影胶片氛围，窗外青绿霓虹映在桌面与玻璃杯边缘，暖琥珀室内台灯补光，35mm 胶片颗粒质感。',
-          },
-          {
-            id: 'rcp-2',
-            badge: '胶片余晖',
-            title: '花样年华 · 暖琥珀光影',
-            prompt:
-              '保留原图物体与人物关系，转换为高对比暖琥珀电影色调，百叶窗斜影洒在墙面，浓郁复古红与暗绿层次，慢门空气感。',
-          },
-        ],
-        createdAt: '09:40',
-      },
-    ],
-  },
-]
-
-const initialGroups: Sub2GroupItem[] = [
-  { id: 12, name: '限时特价', platform: '标准出图通道', rateMultiplier: 1.0, allowImageGeneration: true },
-  { id: 18, name: '影像专线 Pro', platform: '高清影像通道', rateMultiplier: 1.2, allowImageGeneration: true },
-  { id: 5, name: '纯对话轻量组', platform: '仅对话助手', rateMultiplier: 0.6, allowImageGeneration: false },
-]
-
-const initialLogs: UsageLogRecord[] = [
-  { id: 'log-1', kind: 'image', title: 'AI 创作 · 2 张 · 高清', meta: '今天 10:24 · Image 2.5', creditsDelta: -0.4, createdAt: '今天 10:24' },
-  { id: 'log-2', kind: 'chat', title: '灵感助手 · 提示词润色', meta: '今天 09:40 · 限时特价', creditsDelta: -0.02, createdAt: '今天 09:40' },
-  { id: 'log-3', kind: 'redeem', title: '兑换码充值', meta: '昨天 21:15 · ****8A2F', creditsDelta: 100.0, createdAt: '昨天 21:15' },
-  { id: 'log-4', kind: 'image', title: '同款创作 · 公园胶片人像', meta: '昨天 14:12 · Image 2.5', creditsDelta: -0.2, createdAt: '昨天 14:12' },
-  { id: 'log-5', kind: 'bonus', title: '新用户注册赠金', meta: '11月25日 11:00 · 欢迎礼', creditsDelta: 30.0, createdAt: '11月25日 11:00' },
-]
+  }
+}
 
 export interface ToastState {
   id: number
@@ -331,8 +108,23 @@ export interface ToastState {
   onUndo?: () => void
 }
 
+interface PendingTaskMeta {
+  taskId: string
+  sessionId: string
+  messageId: string
+}
+
+const activePollTimers = new Map<string, number>()
+let latestInspirationReqId = 0
+let activeInspirationFilter: { category: TemplateCategoryId; q: string } = {
+  category: 'all',
+  q: '',
+}
+
 interface AppState {
+  bootstrapped: boolean
   loggedIn: boolean
+  authRedirectCounter: number
   user: UserProfile
   account: AccountSummary
   groups: Sub2GroupItem[]
@@ -342,14 +134,24 @@ interface AppState {
   sessions: ChatSessionItem[]
   activeSessionId: string
   draft: string
+  imageDraft: string
+  assistantDraft: string
   refImages: string[]
+  uploadingRef: boolean
   activeRecipe: ActiveRecipe | null
   imageModel: string
   ratio: AspectRatioId
   count: number
   quality: ImageQualityId
+  pendingTasks: PendingTaskMeta[]
+  assistantStreaming: boolean
+  generatingRecipeMessageId: string | null
+  photoPickerTrigger: number
 
   inspirationItems: InspirationItem[]
+  inspirationLoading: boolean
+  inspirationHasMore: boolean
+  favoritedItemsList: InspirationItem[]
   works: WorkItem[]
   ephemeralWorks: WorkItem[]
 
@@ -357,6 +159,11 @@ interface AppState {
   pwaSheetOpen: boolean
   publishWorkTarget: WorkItem | null
   toast: ToastState | null
+
+  bootstrapApp: () => Promise<void>
+  hydrateAuthenticatedData: () => Promise<void>
+  resumePendingTasks: () => void
+  requireLogin: (reason?: string) => boolean
 
   showToast: (
     text: string,
@@ -368,38 +175,79 @@ interface AppState {
   setPwaSheetOpen: (open: boolean) => void
   openPublishSheet: (work: WorkItem | null) => void
 
-  login: (email: string) => void
-  register: (email: string) => void
-  logout: () => void
+  sendVerifyCode: (
+    email: string,
+  ) => Promise<{ ok: boolean; countdown?: number; error?: string }>
+  login: (
+    email: string,
+    password: string,
+  ) => Promise<{ ok: boolean; error?: string }>
+  register: (
+    email: string,
+    password: string,
+    verifyCode: string,
+  ) => Promise<{ ok: boolean; error?: string }>
+  logout: () => Promise<void>
+
   updateProfile: (
-    patch: Partial<Pick<UserProfile, 'nickname' | 'bio' | 'avatarUrl' | 'styleTags'>>,
-  ) => void
-  updatePreferences: (patch: Partial<UserProfile['preferences']>) => void
-  switchGroup: (groupId: number) => void
-  redeemCode: (code: string) => { ok: boolean; message: string }
+    patch: Partial<
+      Pick<UserProfile, 'nickname' | 'bio' | 'avatarUrl' | 'styleTags'>
+    >,
+  ) => Promise<void>
+  uploadAvatar: (file: File) => Promise<string | null>
+  updatePreferences: (
+    patch: Partial<UserProfile['preferences']>,
+  ) => Promise<void>
+  switchGroup: (groupId: number) => Promise<void>
+  syncDedicatedKey: () => Promise<void>
+  redeemCode: (code: string) => Promise<{ ok: boolean; message: string }>
+  refreshAccountAndLogs: () => Promise<void>
 
   setDraft: (val: string) => void
   addRefImage: (url: string) => void
+  uploadRefFiles: (files: FileList | File[]) => Promise<void>
   removeRefImage: (idx: number) => void
   setActiveRecipe: (recipe: ActiveRecipe | null) => void
   expandActiveRecipeToDraft: () => void
   setImageParams: (
-    patch: Partial<{ imageModel: string; ratio: AspectRatioId; count: number; quality: ImageQualityId }>,
+    patch: Partial<{
+      imageModel: string
+      ratio: AspectRatioId
+      count: number
+      quality: ImageQualityId
+    }>,
   ) => void
+
   switchMode: (kind: SessionKind) => void
   createSession: (kind: SessionKind) => string
   selectSession: (id: string) => void
   deleteSession: (id: string) => void
-  sendPrompt: () => void
-  retryOutput: (sessionId: string, messageId: string, outputId: string) => void
+  sendPrompt: () => Promise<void>
+  cancelGenerationTask: (messageId: string) => Promise<void>
+  triggerPhotoPicker: () => void
+  retryOutput: (
+    sessionId: string,
+    messageId: string,
+    outputId: string,
+  ) => Promise<void>
   applyRecipeToImage: (prompt: string, refImages?: string[]) => void
   useTemplateForCreation: (item: InspirationItem) => void
 
-  findWorkOrOutput: (id: string | undefined) => { work: WorkItem; savedInPortfolio: boolean } | null
-  saveWorkManually: (work: WorkItem) => void
-  toggleLikeItem: (id: string) => void
-  toggleFavoriteItem: (id: string) => void
-  deleteWork: (workId: string) => void
+  loadInspirationFeed: (params?: {
+    category?: TemplateCategoryId
+    q?: string
+    page?: number
+    append?: boolean
+  }) => Promise<void>
+  ensureInspirationDetail: (id: string) => Promise<InspirationItem | null>
+
+  findWorkOrOutput: (
+    id: string | undefined,
+  ) => { work: WorkItem; savedInPortfolio: boolean } | null
+  saveWorkManually: (work: WorkItem) => Promise<void>
+  toggleLikeItem: (id: string) => Promise<void>
+  toggleFavoriteItem: (id: string) => Promise<void>
+  deleteWork: (workId: string) => Promise<void>
   publishWorkToCommunity: (input: {
     work: WorkItem
     title: string
@@ -407,796 +255,1385 @@ interface AppState {
     category: Exclude<TemplateCategoryId, 'all' | 'community'>
     tags: string[]
     showPrompt: boolean
-  }) => void
-  unpublishCommunityPost: (postId: string) => void
+  }) => Promise<void>
+  unpublishCommunityPost: (postId: string) => Promise<void>
 }
+
+const initialSession = makeLocalEmptySession('image')
 
 export const useAppStore = create<AppState>()(
   persist(
-    (set, get) => ({
-      loggedIn: true,
-      user: {
-        id: 'u-local-1',
-        sub2apiUserId: 10042,
-        email: 'linxi@studio.io',
-        nickname: '林夕',
-        avatarUrl: sampleParkResult,
-        bio: '偏爱 35mm 胶片与自然逆光。',
-        styleTags: ['复古胶片', '人像写真', '极简美学'],
-        role: 'user',
-        preferences: {
-          defaultImageModel: 'gpt-image-2.5',
-          defaultRatio: '3:4',
-          defaultQuality: 'high',
-          defaultCount: 1,
-          autoSaveWorks: true,
-          watermarkFreeDownload: true,
-        },
-        boundKeyName: '光匣',
-        boundKeyMasked: 'sk-gx-••••••••9f2a',
-        boundGroupId: 12,
-        boundGroupName: '限时特价',
-        boundGroupAllowsImage: true,
-      },
-      account: {
-        creditsBalance: 128.5,
-        usageCount: 86,
-        totalCostCredits: 34.2,
-        groupId: 12,
-        groupName: '限时特价',
-        allowsImage: true,
-      },
-      groups: initialGroups,
-      logs: initialLogs,
-      availableImageModels: ['gpt-image-2.5', 'gpt-image-2', 'gpt-image-1'],
+    (set, get) => {
+      const startPollingTask = (meta: PendingTaskMeta) => {
+        if (activePollTimers.has(meta.taskId)) return
 
-      sessions: initialSessions,
-      activeSessionId: 'sess-empty-1',
-      draft: '',
-      refImages: [],
-      activeRecipe: null,
-      imageModel: 'gpt-image-2.5',
-      ratio: '3:4',
-      count: 1,
-      quality: 'high',
+        const tick = async () => {
+          try {
+            const res = await pollImageTaskApi(meta.taskId)
 
-      inspirationItems: [...initialCommunityPosts, ...initialTemplates],
-      works: initialWorks,
-      ephemeralWorks: [],
-
-      drawerOpen: false,
-      pwaSheetOpen: false,
-      publishWorkTarget: null,
-      toast: null,
-
-      showToast: (text, tone = 'default', undo) => {
-        const id = Date.now()
-        set({
-          toast: {
-            id,
-            text,
-            tone,
-            undoLabel: undo?.label,
-            onUndo: undo?.action,
-          },
-        })
-        window.setTimeout(() => {
-          set((s) => (s.toast?.id === id ? { toast: null } : s))
-        }, undo ? 4000 : 2400)
-      },
-
-      dismissToast: () => set({ toast: null }),
-      setDrawerOpen: (open) => set({ drawerOpen: open }),
-      setPwaSheetOpen: (open) => set({ pwaSheetOpen: open }),
-      openPublishSheet: (work) => set({ publishWorkTarget: work }),
-
-      login: (email) =>
-        set((s) => ({
-          loggedIn: true,
-          user: { ...s.user, email: email.trim() || s.user.email },
-        })),
-
-      register: (email) =>
-        set((s) => ({
-          loggedIn: true,
-          user: { ...s.user, email: email.trim() || s.user.email },
-          account: { ...s.account, creditsBalance: s.account.creditsBalance + 30 },
-        })),
-
-      logout: () => set({ loggedIn: false }),
-
-      updateProfile: (patch) =>
-        set((s) => ({
-          user: { ...s.user, ...patch },
-        })),
-
-      updatePreferences: (patch) =>
-        set((s) => ({
-          user: { ...s.user, preferences: { ...s.user.preferences, ...patch } },
-          imageModel: patch.defaultImageModel ?? s.imageModel,
-          ratio: patch.defaultRatio ?? s.ratio,
-          quality: patch.defaultQuality ?? s.quality,
-          count: patch.defaultCount ?? s.count,
-        })),
-
-      switchGroup: (groupId) => {
-        const group = get().groups.find((g) => g.id === groupId)
-        if (!group) return
-        set((s) => ({
-          user: {
-            ...s.user,
-            boundGroupId: group.id,
-            boundGroupName: group.name,
-            boundGroupAllowsImage: group.allowImageGeneration,
-          },
-          account: {
-            ...s.account,
-            groupId: group.id,
-            groupName: group.name,
-            allowsImage: group.allowImageGeneration,
-          },
-        }))
-        get().showToast(
-          group.allowImageGeneration
-            ? `已切换至「${group.name}」`
-            : `已切换至「${group.name}」（仅对话）`,
-          group.allowImageGeneration ? 'success' : 'default',
-        )
-      },
-
-      redeemCode: (code) => {
-        const trimmed = code.trim()
-        if (trimmed.length < 6) {
-          return { ok: false, message: '卡密格式不正确' }
-        }
-        const delta = 100
-        const masked = `****${trimmed.slice(-4).toUpperCase()}`
-        set((s) => ({
-          account: {
-            ...s.account,
-            creditsBalance: Number((s.account.creditsBalance + delta).toFixed(2)),
-          },
-          logs: [
-            {
-              id: `log-${Date.now()}`,
-              kind: 'redeem',
-              title: '兑换码充值',
-              meta: `刚刚 · ${masked}`,
-              creditsDelta: delta,
-              createdAt: '刚刚',
-            },
-            ...s.logs,
-          ],
-        }))
-        return { ok: true, message: `已充值 +${delta.toFixed(2)} 积分` }
-      },
-
-      setDraft: (val) => set({ draft: val }),
-      addRefImage: (url) =>
-        set((s) => ({
-          refImages: s.refImages.length >= 4 ? s.refImages : [...s.refImages, url],
-        })),
-      removeRefImage: (idx) =>
-        set((s) => ({
-          refImages: s.refImages.filter((_, i) => i !== idx),
-        })),
-      setActiveRecipe: (recipe) => set({ activeRecipe: recipe }),
-      expandActiveRecipeToDraft: () =>
-        set((s) => {
-          if (!s.activeRecipe) return s
-          const merged = s.draft.trim()
-            ? `${s.activeRecipe.prompt}\n${s.draft.trim()}`
-            : s.activeRecipe.prompt
-          return { draft: merged, activeRecipe: null }
-        }),
-
-      setImageParams: (patch) => set((s) => ({ ...s, ...patch })),
-
-      switchMode: (kind) => {
-        const { sessions, activeSessionId } = get()
-        const current = sessions.find((s) => s.id === activeSessionId)
-        if (current && current.kind === kind) return
-        if (current && current.messageCount === 0) {
-          set({
-            sessions: sessions.map((s) =>
-              s.id === current.id
-                ? { ...s, kind, title: kind === 'image' ? '新创作' : '新助手' }
-                : s,
-            ),
-          })
-          return
-        }
-        const existing = sessions.find((s) => s.kind === kind)
-        if (existing) {
-          set({ activeSessionId: existing.id })
-        } else {
-          get().createSession(kind)
-        }
-      },
-
-      createSession: (kind) => {
-        const id = `sess-${Date.now()}`
-        const next: ChatSessionItem = {
-          id,
-          kind,
-          title: kind === 'image' ? '新创作' : '新助手',
-          messageCount: 0,
-          updatedAt: '刚刚',
-          messages: [],
-        }
-        set((s) => ({
-          sessions: [next, ...s.sessions],
-          activeSessionId: id,
-          drawerOpen: false,
-        }))
-        return id
-      },
-
-      selectSession: (id) => set({ activeSessionId: id, drawerOpen: false }),
-
-      deleteSession: (id) => {
-        const prev = get().sessions
-        const deleted = prev.find((s) => s.id === id)
-        const remaining = prev.filter((s) => s.id !== id)
-        const prevActive = get().activeSessionId
-        if (remaining.length === 0) {
-          const fresh: ChatSessionItem = {
-            id: `sess-${Date.now()}`,
-            kind: 'image',
-            title: '新创作',
-            messageCount: 0,
-            updatedAt: '刚刚',
-            messages: [],
-          }
-          set({ sessions: [fresh], activeSessionId: fresh.id })
-        } else {
-          set({
-            sessions: remaining,
-            activeSessionId: prevActive === id ? remaining[0].id : prevActive,
-          })
-        }
-        if (deleted) {
-          get().showToast('已删除会话', 'default', {
-            label: '撤销',
-            action: () => set({ sessions: prev, activeSessionId: prevActive }),
-          })
-        }
-      },
-
-      sendPrompt: () => {
-        const state = get()
-        const rawText = state.draft.trim()
-        const recipe = state.activeRecipe
-        const refs = [...state.refImages]
-        const combinedPrompt = recipe
-          ? rawText
-            ? `${recipe.prompt}（补充：${rawText}）`
-            : recipe.prompt
-          : rawText
-
-        if (!combinedPrompt && refs.length === 0) return
-
-        const session = state.sessions.find((s) => s.id === state.activeSessionId)
-        if (!session) return
-
-        if (session.kind === 'image' && !state.user.boundGroupAllowsImage) {
-          state.showToast('当前线路仅支持对话', 'danger')
-          return
-        }
-
-        const nowLabel = new Date().toLocaleTimeString('zh-CN', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-        const displayUserText = recipe
-          ? rawText
-            ? `同款「${recipe.title}」· ${rawText}`
-            : `同款「${recipe.title}」`
-          : rawText || '参考图生成'
-
-        const userMsg: ChatMessageItem = {
-          id: `mu-${Date.now()}`,
-          role: 'user',
-          text: displayUserText,
-          refImages: refs,
-          createdAt: nowLabel,
-        }
-
-        const assistantMsgId = `ma-${Date.now() + 1}`
-
-        if (session.kind === 'image') {
-          const count = state.count
-          const cost = Number((count * 0.2).toFixed(2))
-          const pendingOutputs = Array.from({ length: count }).map((_, i) => ({
-            id: `out-${Date.now()}-${i}`,
-            status: 'generating' as const,
-            progress: Math.min(32, 24 + i * 4),
-            stageText: '理解画面描述…',
-            prompt: combinedPrompt || displayUserText,
-            model: state.imageModel,
-            size: state.ratio,
-          }))
-
-          const assistantMsg: ChatMessageItem = {
-            id: assistantMsgId,
-            role: 'assistant',
-            text: '',
-            model: state.imageModel,
-            size: state.ratio,
-            costCredits: cost,
-            outputs: pendingOutputs,
-            createdAt: nowLabel,
-          }
-
-          const newTitle =
-            session.messageCount === 0 ? displayUserText.slice(0, 18) : session.title
-
-          set((s) => ({
-            draft: '',
-            refImages: [],
-            activeRecipe: null,
-            sessions: s.sessions.map((it) =>
-              it.id === session.id
-                ? {
-                    ...it,
-                    title: newTitle,
-                    messageCount: it.messageCount + 2,
-                    updatedAt: '刚刚',
-                    messages: [...it.messages, userMsg, assistantMsg],
-                  }
-                : it,
-            ),
-          }))
-
-          const tickStage = (progress: number, stageText: string) => {
             set((s) => ({
-              sessions: s.sessions.map((it) =>
-                it.id === session.id
+              sessions: s.sessions.map((sess) =>
+                sess.id === res.sessionId
                   ? {
-                      ...it,
-                      messages: it.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? {
-                              ...m,
-                              outputs: m.outputs?.map((o, idx) =>
-                                o.status === 'generating'
-                                  ? {
-                                      ...o,
-                                      progress: Math.min(96, progress + idx * 3),
-                                      stageText,
-                                    }
-                                  : o,
-                              ),
-                            }
+                      ...sess,
+                      coverUrl:
+                        res.outputs.find((o) => o.imageUrl)?.imageUrl ||
+                        sess.coverUrl,
+                      messages: sess.messages.map((m) =>
+                        m.id === res.messageId
+                          ? { ...m, outputs: res.outputs }
                           : m,
                       ),
                     }
-                  : it,
+                  : sess,
               ),
             }))
+
+            if (
+              res.status === 'succeeded' ||
+              res.status === 'failed' ||
+              res.status === 'canceled'
+            ) {
+              activePollTimers.delete(meta.taskId)
+              set((s) => ({
+                pendingTasks: s.pendingTasks.filter(
+                  (t) => t.taskId !== meta.taskId,
+                ),
+                works:
+                  res.works && res.works.length > 0
+                    ? [
+                        ...res.works.filter(
+                          (nw) => !s.works.some((ew) => ew.id === nw.id),
+                        ),
+                        ...s.works,
+                      ]
+                    : s.works,
+                ephemeralWorks:
+                  res.status === 'succeeded' &&
+                  (!res.works || res.works.length === 0)
+                    ? [
+                        ...res.outputs
+                          .filter((o) => o.imageUrl)
+                          .map((o) => ({
+                            id: o.workId || o.id,
+                            imageUrl: o.imageUrl!,
+                            thumbUrl: o.imageUrl!,
+                            originalUrl: o.originalUrl,
+                            prompt: o.prompt || '',
+                            model: o.model || 'gpt-image-2.5',
+                            size: o.size || '3:4',
+                            aspectRatio: 1.25,
+                            publishedPostId: null,
+                            createdAt: '刚刚',
+                          })),
+                        ...s.ephemeralWorks,
+                      ].slice(0, 30)
+                    : s.ephemeralWorks,
+              }))
+              if (res.status === 'succeeded') {
+                void get().refreshAccountAndLogs()
+              } else if (res.errorMessage) {
+                get().showToast(res.errorMessage, 'danger')
+              }
+              return
+            }
+          } catch {
+            // Keep polling across transient mobile network blips
           }
 
-          window.setTimeout(() => tickStage(58, '构图与布光生成中…'), 420)
-          window.setTimeout(() => tickStage(88, '胶片细节精修显影中…'), 920)
+          const timer = window.setTimeout(tick, 1600)
+          activePollTimers.set(meta.taskId, timer)
+        }
 
-          window.setTimeout(() => {
-            const pool = get().inspirationItems
-            const picked = Array.from({ length: count }).map((_, idx) => {
-              const tpl = pool[(Date.now() + idx * 7) % Math.min(pool.length, 24)]
-              const workId = `work-${Date.now()}-${idx}`
-              return {
-                work: {
-                  id: workId,
-                  imageUrl: tpl.coverUrl,
-                  thumbUrl: tpl.coverUrl,
-                  originalUrl: refs[0] || undefined,
-                  prompt: combinedPrompt || displayUserText,
-                  model: state.imageModel,
-                  size: state.ratio,
-                  aspectRatio: tpl.aspectRatio,
-                  publishedPostId: null,
-                  createdAt: '刚刚',
-                } satisfies WorkItem,
-                output: {
-                  id: `out-done-${Date.now()}-${idx}`,
-                  status: 'ready' as const,
-                  imageUrl: tpl.coverUrl,
-                  originalUrl: refs[0] || undefined,
-                  workId,
-                  publishedPostId: null,
-                  prompt: combinedPrompt || displayUserText,
-                  model: state.imageModel,
-                  size: state.ratio,
-                },
-              }
-            })
+        const timer = window.setTimeout(tick, 1200)
+        activePollTimers.set(meta.taskId, timer)
+      }
 
-            const generatedWorks = picked.map((p) => p.work)
+      return {
+        bootstrapped: false,
+        loggedIn: false,
+        authRedirectCounter: 0,
+        user: guestUser,
+        account: guestAccount,
+        groups: [
+          {
+            id: 12,
+            name: '限时特价',
+            platform: '标准生图与对话',
+            rateMultiplier: 1.0,
+            allowImageGeneration: true,
+          },
+        ],
+        logs: [],
+        availableImageModels: ['gpt-image-2.5', 'gpt-image-2', 'gpt-image-1'],
 
+        sessions: [initialSession],
+        activeSessionId: initialSession.id,
+        draft: '',
+        imageDraft: '',
+        assistantDraft: '',
+        refImages: [],
+        uploadingRef: false,
+        activeRecipe: null,
+        imageModel: 'gpt-image-2.5',
+        ratio: '3:4',
+        count: 1,
+        quality: 'high',
+        pendingTasks: [],
+        assistantStreaming: false,
+        generatingRecipeMessageId: null,
+        photoPickerTrigger: 0,
+
+        inspirationItems: [],
+        inspirationLoading: true,
+        inspirationHasMore: true,
+        favoritedItemsList: [],
+        works: [],
+        ephemeralWorks: [],
+
+        drawerOpen: false,
+        pwaSheetOpen: false,
+        publishWorkTarget: null,
+        toast: null,
+
+        bootstrapApp: async () => {
+          // 1. Preload default inspiration feed unless InspirationPage is mounting its own filter
+          if (!window.location.pathname.startsWith('/inspiration')) {
+            void get().loadInspirationFeed({ category: 'all', page: 1 })
+          }
+
+          // 2. Check active BFF auth session
+          try {
+            const sess = await fetchAuthSessionApi()
+            if (sess.loggedIn && sess.user) {
+              const prefs = sess.user.preferences
+              set({
+                bootstrapped: true,
+                loggedIn: true,
+                user: sess.user,
+                account: sess.account || guestAccount,
+                groups:
+                  sess.groups && sess.groups.length > 0
+                    ? sess.groups
+                    : get().groups,
+                availableImageModels:
+                  sess.availableImageModels &&
+                  sess.availableImageModels.length > 0
+                    ? sess.availableImageModels
+                    : get().availableImageModels,
+                imageModel: prefs.defaultImageModel || get().imageModel,
+                ratio: prefs.defaultRatio || get().ratio,
+                quality: prefs.defaultQuality || get().quality,
+                count: prefs.defaultCount || get().count,
+              })
+              await get().hydrateAuthenticatedData()
+              get().resumePendingTasks()
+            } else {
+              setStoredToken('')
+              set({
+                bootstrapped: true,
+                loggedIn: false,
+                user: guestUser,
+                account: guestAccount,
+                works: [],
+                logs: [],
+                favoritedItemsList: [],
+              })
+            }
+          } catch {
+            set({ bootstrapped: true })
+          }
+        },
+
+        hydrateAuthenticatedData: async () => {
+          const [sessRes, worksRes, favRes] = await Promise.all([
+            fetchSessionsApi().catch(() => ({ sessions: [] })),
+            fetchWorksApi().catch(() => ({ works: [] })),
+            fetchFavoritesApi().catch(() => ({ items: [] })),
+          ])
+
+          set((s) => {
+            const nonEmptyRemote = sessRes.sessions.filter(
+              (sess) => sess.messageCount > 0 || sess.messages.length > 0,
+            )
+            const currentActive = s.sessions.find(
+              (it) => it.id === s.activeSessionId,
+            )
+            const hasActiveMessages = Boolean(
+              currentActive && currentActive.messages.length > 0,
+            )
+            const remoteIds = new Set(nonEmptyRemote.map((r) => r.id))
+            const localWithMessages = s.sessions.filter(
+              (it) => it.messages.length > 0 && !remoteIds.has(it.id),
+            )
+            const emptyHead = makeLocalEmptySession('image')
+            const loadedSessions = [
+              emptyHead,
+              ...localWithMessages,
+              ...nonEmptyRemote,
+            ]
+            return {
+              sessions: loadedSessions,
+              activeSessionId: hasActiveMessages
+                ? s.activeSessionId
+                : emptyHead.id,
+              works: worksRes.works,
+              favoritedItemsList: favRes.items,
+            }
+          })
+
+          // Fetch remote billing logs & inspiration refresh non-blockingly
+          void Promise.all([
+            fetchAccountLogsApi(1, 30).catch(() => null),
+            fetchInspirationFeedApi({
+              category: activeInspirationFilter.category,
+              q: activeInspirationFilter.q,
+              page: 1,
+              pageSize: 48,
+            }).catch(() => null),
+          ]).then(([logsRes, feedRes]) => {
             set((s) => ({
+              logs: logsRes?.items || s.logs,
+              inspirationItems: feedRes?.items?.length
+                ? feedRes.items
+                : s.inspirationItems,
+            }))
+          })
+        },
+
+        resumePendingTasks: () => {
+          for (const task of get().pendingTasks) {
+            startPollingTask(task)
+          }
+        },
+
+        requireLogin: (reason = '请先登录光匣账号') => {
+          if (get().loggedIn) return true
+          get().showToast(reason, 'default')
+          set((s) => ({ authRedirectCounter: s.authRedirectCounter + 1 }))
+          return false
+        },
+
+        showToast: (text, tone = 'default', undo) => {
+          const id = Date.now()
+          set({
+            toast: {
+              id,
+              text,
+              tone,
+              undoLabel: undo?.label,
+              onUndo: undo?.action,
+            },
+          })
+          window.setTimeout(
+            () => {
+              set((s) => (s.toast?.id === id ? { toast: null } : s))
+            },
+            undo ? 4200 : 2500,
+          )
+        },
+
+        dismissToast: () => set({ toast: null }),
+        setDrawerOpen: (open) => set({ drawerOpen: open }),
+        setPwaSheetOpen: (open) => set({ pwaSheetOpen: open }),
+        openPublishSheet: (work) => set({ publishWorkTarget: work }),
+
+        sendVerifyCode: async (email) => {
+          try {
+            const res = await sendVerifyCodeApi(email)
+            return { ok: true, countdown: res.countdown || 60 }
+          } catch (err) {
+            return {
+              ok: false,
+              error: (err as Error).message || '验证码发送失败',
+            }
+          }
+        },
+
+        login: async (email, password) => {
+          try {
+            const res = await loginApi(email, password)
+            setStoredToken(res.token)
+            set({
+              loggedIn: true,
+              user: res.user,
+              account: res.account,
+              groups: res.groups.length > 0 ? res.groups : get().groups,
+              availableImageModels:
+                res.availableImageModels && res.availableImageModels.length > 0
+                  ? res.availableImageModels
+                  : get().availableImageModels,
+            })
+            await get().hydrateAuthenticatedData()
+            return { ok: true }
+          } catch (err) {
+            return { ok: false, error: (err as Error).message || '登录失败' }
+          }
+        },
+
+        register: async (email, password, verifyCode) => {
+          try {
+            const res = await registerApi(email, password, verifyCode)
+            setStoredToken(res.token)
+            set({
+              loggedIn: true,
+              user: res.user,
+              account: res.account,
+              groups: res.groups.length > 0 ? res.groups : get().groups,
+            })
+            await get().hydrateAuthenticatedData()
+            return { ok: true }
+          } catch (err) {
+            return { ok: false, error: (err as Error).message || '注册失败' }
+          }
+        },
+
+        logout: async () => {
+          await logoutApi().catch(() => {})
+          setStoredToken('')
+          const fresh = makeLocalEmptySession('image')
+          set({
+            loggedIn: false,
+            user: guestUser,
+            account: guestAccount,
+            sessions: [fresh],
+            activeSessionId: fresh.id,
+            works: [],
+            logs: [],
+            favoritedItemsList: [],
+            pendingTasks: [],
+          })
+        },
+
+        updateProfile: async (patch) => {
+          if (!get().requireLogin()) return
+          set((s) => ({ user: { ...s.user, ...patch } }))
+          try {
+            const res = await patchProfileApi(patch)
+            set({ user: res.user })
+          } catch (err) {
+            get().showToast((err as Error).message || '保存资料失败', 'danger')
+          }
+        },
+
+        uploadAvatar: async (file) => {
+          if (!get().requireLogin()) return null
+          try {
+            const res = await uploadAvatarFileApi(file)
+            set({ user: res.user })
+            return res.avatarUrl
+          } catch (err) {
+            get().showToast((err as Error).message || '头像上传失败', 'danger')
+            return null
+          }
+        },
+
+        updatePreferences: async (patch) => {
+          set((s) => ({
+            user: {
+              ...s.user,
+              preferences: { ...s.user.preferences, ...patch },
+            },
+            imageModel: patch.defaultImageModel ?? s.imageModel,
+            ratio: patch.defaultRatio ?? s.ratio,
+            quality: patch.defaultQuality ?? s.quality,
+            count: patch.defaultCount ?? s.count,
+          }))
+          if (!get().loggedIn) return
+          try {
+            const res = await patchProfileApi({ preferences: patch })
+            set({ user: res.user })
+          } catch {
+            // Keep optimistic local preference
+          }
+        },
+
+        switchGroup: async (groupId) => {
+          if (!get().requireLogin('请先登录后切换创作线路')) return
+          try {
+            const res = await switchGroupApi(groupId)
+            set((s) => ({
+              user: res.user,
+              groups: res.groups.length > 0 ? res.groups : s.groups,
+              availableImageModels:
+                res.availableImageModels.length > 0
+                  ? res.availableImageModels
+                  : s.availableImageModels,
               account: {
                 ...s.account,
-                creditsBalance: Math.max(0, Number((s.account.creditsBalance - cost).toFixed(2))),
-                usageCount: s.account.usageCount + 1,
-                totalCostCredits: Number((s.account.totalCostCredits + cost).toFixed(2)),
+                groupId: res.user.boundGroupId,
+                groupName: res.user.boundGroupName,
+                allowsImage: res.user.boundGroupAllowsImage,
               },
-              logs: [
-                {
-                  id: `log-${Date.now()}`,
-                  kind: 'image',
-                  title: `AI 创作 · ${count} 张`,
-                  meta: `刚刚 · ${s.user.boundGroupName}`,
-                  creditsDelta: -cost,
-                  createdAt: '刚刚',
-                },
-                ...s.logs,
-              ],
-              works: s.user.preferences.autoSaveWorks
-                ? [...generatedWorks, ...s.works]
-                : s.works,
-              ephemeralWorks: s.user.preferences.autoSaveWorks
-                ? s.ephemeralWorks
-                : [...generatedWorks, ...s.ephemeralWorks].slice(0, 30),
-              sessions: s.sessions.map((it) =>
-                it.id === session.id
-                  ? {
-                      ...it,
-                      coverUrl: picked[0]?.output.imageUrl || it.coverUrl,
-                      messages: it.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? { ...m, outputs: picked.map((p) => p.output) }
-                          : m,
-                      ),
-                    }
-                  : it,
-              ),
             }))
-          }, 1600)
-        } else {
-          const assistantMsg: ChatMessageItem = {
-            id: assistantMsgId,
-            role: 'assistant',
-            text: '正在拆解光线与构图要素…',
-            costCredits: 0.02,
-            createdAt: nowLabel,
+            get().showToast(
+              res.user.boundGroupAllowsImage
+                ? `已切换至「${res.user.boundGroupName}」`
+                : `已切换至「${res.user.boundGroupName}」（仅对话）`,
+              res.user.boundGroupAllowsImage ? 'success' : 'default',
+            )
+          } catch (err) {
+            get().showToast((err as Error).message || '切换线路失败', 'danger')
+          }
+        },
+
+        syncDedicatedKey: async () => {
+          if (!get().requireLogin('请先登录后同步密钥')) return
+          try {
+            const res = await syncDedicatedKeyApi()
+            set((s) => ({
+              user: res.user,
+              groups: res.groups.length > 0 ? res.groups : s.groups,
+              availableImageModels:
+                res.availableImageModels.length > 0
+                  ? res.availableImageModels
+                  : s.availableImageModels,
+              account: {
+                ...s.account,
+                groupId: res.user.boundGroupId,
+                groupName: res.user.boundGroupName,
+                allowsImage: res.user.boundGroupAllowsImage,
+              },
+            }))
+            get().showToast('已同步最新密钥与分组', 'success')
+          } catch (err) {
+            get().showToast((err as Error).message || '同步失败', 'danger')
+          }
+        },
+
+        redeemCode: async (code) => {
+          if (!get().requireLogin('请先登录后兑换卡密')) {
+            return { ok: false, message: '请先登录账号' }
+          }
+          const trimmed = code.trim()
+          if (!trimmed) {
+            return { ok: false, message: '请输入充值卡密' }
+          }
+          try {
+            const res = await redeemCodeApi(trimmed)
+            if (res.account) {
+              set({ account: res.account })
+            }
+            void get().refreshAccountAndLogs()
+            return {
+              ok: true,
+              message:
+                res.addedCredits > 0
+                  ? `${res.message}（+${res.addedCredits.toFixed(2)} 积分）`
+                  : res.message,
+            }
+          } catch (err) {
+            return {
+              ok: false,
+              message: (err as Error).message || '兑换失败',
+            }
+          }
+        },
+
+        refreshAccountAndLogs: async () => {
+          if (!get().loggedIn) return
+          const [summary, logsRes] = await Promise.all([
+            fetchAccountSummaryApi().catch(() => null),
+            fetchAccountLogsApi(1, 30).catch(() => null),
+          ])
+          set((s) => ({
+            account: summary || s.account,
+            logs: logsRes?.items || s.logs,
+          }))
+        },
+
+        setDraft: (val) =>
+          set((s) => {
+            const cur = s.sessions.find((it) => it.id === s.activeSessionId)
+            const kind = cur?.kind || 'image'
+            return kind === 'assistant'
+              ? { draft: val, assistantDraft: val }
+              : { draft: val, imageDraft: val }
+          }),
+
+        triggerPhotoPicker: () =>
+          set((s) => ({ photoPickerTrigger: s.photoPickerTrigger + 1 })),
+
+        addRefImage: (url) =>
+          set((s) => ({
+            refImages:
+              s.refImages.length >= 4 ? s.refImages : [...s.refImages, url],
+          })),
+
+        uploadRefFiles: async (files) => {
+          const list = Array.from(files).slice(0, 4 - get().refImages.length)
+          if (list.length === 0) return
+
+          if (!get().loggedIn) {
+            // Read locally as data URL so preview works even before login
+            list.forEach((file) => {
+              const reader = new FileReader()
+              reader.onload = () => {
+                if (typeof reader.result === 'string') {
+                  get().addRefImage(reader.result)
+                }
+              }
+              reader.readAsDataURL(file)
+            })
+            return
           }
 
-          const finalRecipes = [
-            {
-              id: `rcp-${Date.now()}-1`,
-              badge: '胶片自然光',
-              title: `${displayUserText.slice(0, 10)} · 胶片质感`,
-              prompt: `${displayUserText}，35mm 胶片电影质感，午后柔和侧逆光，细腻肤质与自然发丝，浅景深虚化。`,
-            },
-            {
-              id: `rcp-${Date.now()}-2`,
-              badge: '影室棚拍',
-              title: `${displayUserText.slice(0, 10)} · 极简杂志`,
-              prompt: `${displayUserText}，极简杂志大片构图，柔光箱立体布光，干净中性背景与柔和接触阴影。`,
-            },
-          ]
+          set({ uploadingRef: true })
+          try {
+            for (const file of list) {
+              const uploaded = await uploadReferenceFileApi(file)
+              get().addRefImage(uploaded.url)
+            }
+          } catch (err) {
+            get().showToast(
+              (err as Error).message || '参考图上传失败',
+              'danger',
+            )
+          } finally {
+            set({ uploadingRef: false })
+          }
+        },
 
-          const newTitle =
-            session.messageCount === 0 ? displayUserText.slice(0, 18) : session.title
+        removeRefImage: (idx) =>
+          set((s) => ({
+            refImages: s.refImages.filter((_, i) => i !== idx),
+          })),
 
+        setActiveRecipe: (recipe) => set({ activeRecipe: recipe }),
+
+        expandActiveRecipeToDraft: () =>
+          set((s) => {
+            if (!s.activeRecipe) return s
+            const merged = s.draft.trim()
+              ? `${s.activeRecipe.prompt}\n${s.draft.trim()}`
+              : s.activeRecipe.prompt
+            return { draft: merged, activeRecipe: null }
+          }),
+
+        setImageParams: (patch) => set((s) => ({ ...s, ...patch })),
+
+        switchMode: (kind) => {
+          const { sessions, activeSessionId, imageDraft, assistantDraft } = get()
+          const nextDraft = kind === 'assistant' ? assistantDraft : imageDraft
+          const current = sessions.find((s) => s.id === activeSessionId)
+          if (current && current.kind === kind) return
+          if (current && current.messageCount === 0 && current.messages.length === 0) {
+            set({
+              draft: nextDraft,
+              sessions: sessions.map((s) =>
+                s.id === current.id
+                  ? {
+                      ...s,
+                      kind,
+                      title: kind === 'image' ? '新创作' : '新助手',
+                    }
+                  : s,
+              ),
+            })
+            return
+          }
+          const existingEmpty = sessions.find(
+            (s) => s.kind === kind && s.messageCount === 0 && s.messages.length === 0,
+          )
+          if (existingEmpty) {
+            set({ activeSessionId: existingEmpty.id, draft: nextDraft })
+          } else {
+            const local = makeLocalEmptySession(kind)
+            set((s) => ({
+              sessions: [local, ...s.sessions],
+              activeSessionId: local.id,
+              draft: nextDraft,
+              drawerOpen: false,
+            }))
+          }
+        },
+
+        createSession: (kind) => {
+          const existingEmpty = get().sessions.find(
+            (s) => s.kind === kind && s.messageCount === 0 && s.messages.length === 0,
+          )
+          if (existingEmpty) {
+            set((s) => ({
+              activeSessionId: existingEmpty.id,
+              draft: '',
+              imageDraft: kind === 'image' ? '' : s.imageDraft,
+              assistantDraft: kind === 'assistant' ? '' : s.assistantDraft,
+              refImages: [],
+              activeRecipe: kind === 'image' ? null : s.activeRecipe,
+              drawerOpen: false,
+            }))
+            return existingEmpty.id
+          }
+          const local = makeLocalEmptySession(kind)
+          set((s) => ({
+            sessions: [local, ...s.sessions],
+            activeSessionId: local.id,
+            draft: '',
+            imageDraft: kind === 'image' ? '' : s.imageDraft,
+            assistantDraft: kind === 'assistant' ? '' : s.assistantDraft,
+            refImages: [],
+            activeRecipe: kind === 'image' ? null : s.activeRecipe,
+            drawerOpen: false,
+          }))
+          return local.id
+        },
+
+        selectSession: (id) =>
+          set((s) => {
+            const target = s.sessions.find((it) => it.id === id)
+            const nextDraft =
+              target?.kind === 'assistant' ? s.assistantDraft : s.imageDraft
+            return {
+              activeSessionId: id,
+              draft: nextDraft,
+              drawerOpen: false,
+            }
+          }),
+
+        deleteSession: (id) => {
+          const prev = get().sessions
+          const deleted = prev.find((s) => s.id === id)
+          const remaining = prev.filter((s) => s.id !== id)
+          const prevActive = get().activeSessionId
+
+          if (remaining.length === 0) {
+            const fresh = makeLocalEmptySession('image')
+            set({ sessions: [fresh], activeSessionId: fresh.id })
+          } else {
+            set({
+              sessions: remaining,
+              activeSessionId: prevActive === id ? remaining[0].id : prevActive,
+            })
+          }
+
+          const isRemote = !id.startsWith('local-')
+          if (isRemote && get().loggedIn) {
+            void deleteSessionApi(id).catch(() => {})
+          }
+
+          if (deleted) {
+            get().showToast('已删除会话', 'default', {
+              label: '撤销',
+              action: () => {
+                set({ sessions: prev, activeSessionId: prevActive })
+                if (isRemote && get().loggedIn) {
+                  void restoreSessionApi(id).catch(() => {})
+                }
+              },
+            })
+          }
+        },
+
+        sendPrompt: async () => {
+          const state = get()
+          const rawText = state.draft.trim()
+          const recipe = state.activeRecipe
+          const refs = [...state.refImages]
+          const combinedPrompt = rawText
+            ? recipe && !rawText.includes(recipe.prompt.slice(0, 16))
+              ? `${recipe.prompt}（补充：${rawText}）`
+              : rawText
+            : recipe?.prompt || ''
+
+          if (!combinedPrompt && refs.length === 0) return
+
+          if (!state.requireLogin('请先登录后开始创作')) {
+            return
+          }
+
+          const session = state.sessions.find(
+            (s) => s.id === state.activeSessionId,
+          )
+          if (!session) return
+
+          if (session.kind === 'assistant' && state.assistantStreaming) {
+            return
+          }
+
+          if (session.kind === 'image' && !state.user.boundGroupAllowsImage) {
+            state.showToast('当前线路仅支持对话，请前往设置切换线路', 'danger')
+            return
+          }
+
+          const displayUserText =
+            recipe && (!rawText || rawText === recipe.prompt.trim())
+              ? `同款「${recipe.title}」`
+              : rawText.length > 90 && recipe
+                ? `同款「${recipe.title}」· 已微调提示词`
+                : rawText || '参考图创作'
+
+          // Clear composer inputs optimistically for active mode
           set((s) => ({
             draft: '',
+            imageDraft: session.kind === 'image' ? '' : s.imageDraft,
+            assistantDraft: session.kind === 'assistant' ? '' : s.assistantDraft,
             refImages: [],
-            sessions: s.sessions.map((it) =>
-              it.id === session.id
-                ? {
-                    ...it,
-                    title: newTitle,
-                    messageCount: it.messageCount + 2,
-                    updatedAt: '刚刚',
-                    messages: [...it.messages, userMsg, assistantMsg],
-                  }
-                : it,
-            ),
-            account: {
-              ...s.account,
-              creditsBalance: Math.max(0, Number((s.account.creditsBalance - 0.02).toFixed(2))),
-              usageCount: s.account.usageCount + 1,
-              totalCostCredits: Number((s.account.totalCostCredits + 0.02).toFixed(2)),
-            },
+            activeRecipe: session.kind === 'image' ? null : s.activeRecipe,
           }))
 
-          window.setTimeout(() => {
+          if (session.kind === 'image') {
+            try {
+              const created = await createImageTaskApi({
+                sessionId: session.id.startsWith('local-')
+                  ? undefined
+                  : session.id,
+                prompt: combinedPrompt || displayUserText,
+                displayText: displayUserText,
+                refImages: refs,
+                model: state.imageModel,
+                ratio: state.ratio,
+                count: state.count,
+                quality: state.quality,
+                recipeSourceId: recipe?.id,
+              })
+
+              const taskMeta: PendingTaskMeta = {
+                taskId: created.taskId,
+                sessionId: created.sessionId,
+                messageId: created.assistantMessage.id,
+              }
+
+              set((s) => ({
+                activeSessionId:
+                  s.activeSessionId === session.id
+                    ? created.sessionId
+                    : s.activeSessionId,
+                pendingTasks: [...s.pendingTasks, taskMeta],
+                sessions: s.sessions.map((it) =>
+                  it.id === session.id || it.id === created.sessionId
+                    ? {
+                        ...it,
+                        id: created.sessionId,
+                        title: created.sessionTitle || it.title,
+                        messageCount: it.messages.length + 2,
+                        updatedAt: '刚刚',
+                        messages: [
+                          ...it.messages,
+                          created.userMessage,
+                          created.assistantMessage,
+                        ],
+                      }
+                    : it,
+                ),
+              }))
+
+              startPollingTask(taskMeta)
+            } catch (err) {
+              // Restore draft on request error
+              set({ draft: rawText, refImages: refs, activeRecipe: recipe })
+              get().showToast(
+                (err as Error).message || '提交生图任务失败',
+                'danger',
+              )
+            }
+          } else {
+            // Assistant streaming SSE
+            const tempUserId = `temp-u-${Date.now()}`
+            const tempAsstId = `temp-a-${Date.now() + 1}`
+            const optimisticUser: ChatMessageItem = {
+              id: tempUserId,
+              role: 'user',
+              text: displayUserText,
+              refImages: refs.length > 0 ? refs : undefined,
+              createdAt: '刚刚',
+            }
+            const optimisticAsst: ChatMessageItem = {
+              id: tempAsstId,
+              role: 'assistant',
+              text: '正在构思光影与构图方案…',
+              createdAt: '刚刚',
+            }
+
             set((s) => ({
+              assistantStreaming: true,
+              generatingRecipeMessageId: null,
               sessions: s.sessions.map((it) =>
                 it.id === session.id
                   ? {
                       ...it,
-                      messages: it.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? {
-                              ...m,
-                              text: '为你整理了 2 套可直接套用的画面方案：',
-                              recipes: finalRecipes,
-                            }
-                          : m,
-                      ),
+                      title:
+                        it.messageCount === 0
+                          ? displayUserText.slice(0, 18)
+                          : it.title,
+                      messageCount: it.messageCount + 2,
+                      updatedAt: '刚刚',
+                      messages: [...it.messages, optimisticUser, optimisticAsst],
                     }
                   : it,
               ),
             }))
-          }, 420)
-        }
-      },
 
-      retryOutput: (sessionId, messageId, outputId) => {
-        const pool = get().inspirationItems
-        const tpl = pool[Date.now() % Math.min(pool.length, 24)]
-        set((s) => ({
-          sessions: s.sessions.map((sess) =>
-            sess.id === sessionId
-              ? {
-                  ...sess,
-                  messages: sess.messages.map((m) =>
-                    m.id === messageId
-                      ? {
-                          ...m,
-                          outputs: m.outputs?.map((o) =>
-                            o.id === outputId
-                              ? { ...o, status: 'generating', progress: 35, stageText: '重试中…' }
-                              : o,
-                          ),
-                        }
-                      : m,
-                  ),
-                }
-              : sess,
-          ),
-        }))
-        window.setTimeout(() => {
-          const workId = `work-${Date.now()}`
-          const newWork: WorkItem = {
-            id: workId,
-            imageUrl: tpl.coverUrl,
-            thumbUrl: tpl.coverUrl,
-            prompt: '重新显影成片',
-            model: get().imageModel,
-            size: get().ratio,
-            aspectRatio: tpl.aspectRatio,
-            publishedPostId: null,
-            createdAt: '刚刚',
+            let resolvedSessionId = session.id
+            let resolvedAsstId = tempAsstId
+
+            try {
+              await streamAssistantChatApi(
+                {
+                  sessionId: session.id.startsWith('local-')
+                    ? undefined
+                    : session.id,
+                  text: displayUserText,
+                  refImages: refs,
+                },
+                {
+                  onMeta: (meta) => {
+                    resolvedSessionId = meta.sessionId
+                    resolvedAsstId = meta.assistantMessage.id
+                    set((s) => ({
+                      activeSessionId:
+                        s.activeSessionId === session.id
+                          ? meta.sessionId
+                          : s.activeSessionId,
+                      sessions: s.sessions.map((it) =>
+                        it.id === session.id || it.id === meta.sessionId
+                          ? {
+                              ...it,
+                              id: meta.sessionId,
+                              title: meta.sessionTitle || it.title,
+                              messages: it.messages.map((m) =>
+                                m.id === tempUserId
+                                  ? meta.userMessage
+                                  : m.id === tempAsstId
+                                    ? meta.assistantMessage
+                                    : m,
+                              ),
+                            }
+                          : it,
+                      ),
+                    }))
+                  },
+                  onDelta: (delta) => {
+                    const targetMsgId = delta.messageId || resolvedAsstId
+                    set((s) => ({
+                      generatingRecipeMessageId: delta.generatingRecipe
+                        ? targetMsgId
+                        : null,
+                      sessions: s.sessions.map((it) =>
+                        it.id === resolvedSessionId
+                          ? {
+                              ...it,
+                              messages: it.messages.map((m) =>
+                                m.id === targetMsgId || m.id === resolvedAsstId
+                                  ? {
+                                      ...m,
+                                      text: delta.text || m.text,
+                                      recipes:
+                                        delta.recipes && delta.recipes.length > 0
+                                          ? delta.recipes
+                                          : m.recipes,
+                                    }
+                                  : m,
+                              ),
+                            }
+                          : it,
+                      ),
+                    }))
+                  },
+                  onDone: (done) => {
+                    set((s) => ({
+                      assistantStreaming: false,
+                      generatingRecipeMessageId: null,
+                      sessions: s.sessions.map((it) =>
+                        it.id === done.sessionId
+                          ? {
+                              ...it,
+                              messages: it.messages.map((m) =>
+                                m.id === done.message.id ||
+                                m.id === resolvedAsstId
+                                  ? done.message
+                                  : m,
+                              ),
+                            }
+                          : it,
+                      ),
+                    }))
+                    void get().refreshAccountAndLogs()
+                  },
+                  onError: (err) => {
+                    set((s) => ({
+                      assistantStreaming: false,
+                      generatingRecipeMessageId: null,
+                      sessions: s.sessions.map((it) =>
+                        it.id === resolvedSessionId
+                          ? {
+                              ...it,
+                              messages: it.messages.map((m) =>
+                                m.id === (err.messageId || resolvedAsstId)
+                                  ? { ...m, text: err.error }
+                                  : m,
+                              ),
+                            }
+                          : it,
+                      ),
+                    }))
+                  },
+                },
+              )
+            } catch (err) {
+              set({ assistantStreaming: false, generatingRecipeMessageId: null })
+              get().showToast(
+                (err as Error).message || '助手连接中断',
+                'danger',
+              )
+            }
+          }
+        },
+
+        cancelGenerationTask: async (messageId) => {
+          const pending = get().pendingTasks.find((t) => t.messageId === messageId)
+          if (pending) {
+            const timer = activePollTimers.get(pending.taskId)
+            if (timer) {
+              window.clearTimeout(timer)
+              activePollTimers.delete(pending.taskId)
+            }
+            await cancelImageTaskApi(pending.taskId).catch(() => {})
           }
           set((s) => ({
-            works: s.user.preferences.autoSaveWorks ? [newWork, ...s.works] : s.works,
-            ephemeralWorks: s.user.preferences.autoSaveWorks
-              ? s.ephemeralWorks
-              : [newWork, ...s.ephemeralWorks],
-            sessions: s.sessions.map((sess) =>
-              sess.id === sessionId
-                ? {
-                    ...sess,
-                    messages: sess.messages.map((m) =>
-                      m.id === messageId
-                        ? {
-                            ...m,
-                            outputs: m.outputs?.map((o) =>
-                              o.id === outputId
-                                ? { ...o, status: 'ready', imageUrl: tpl.coverUrl, workId }
-                                : o,
-                            ),
-                          }
-                        : m,
-                    ),
-                  }
-                : sess,
-            ),
+            pendingTasks: s.pendingTasks.filter((t) => t.messageId !== messageId),
+            sessions: s.sessions.map((sess) => ({
+              ...sess,
+              messages: sess.messages.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      outputs: m.outputs?.map((o) =>
+                        o.status === 'generating'
+                          ? {
+                              ...o,
+                              status: 'failed' as const,
+                              errorMessage: '已取消本次生成',
+                            }
+                          : o,
+                      ),
+                    }
+                  : m,
+              ),
+            })),
           }))
-        }, 1200)
-      },
+          get().showToast('已取消生成')
+        },
 
-      applyRecipeToImage: (prompt, refImages) => {
-        const { sessions } = get()
-        let target = sessions.find((s) => s.kind === 'image' && s.messageCount === 0)
-        if (!target) {
-          const id = get().createSession('image')
-          target = get().sessions.find((s) => s.id === id)
-        }
-        set((s) => ({
-          activeSessionId: target ? target.id : s.activeSessionId,
-          activeRecipe: null,
-          draft: prompt,
-          refImages: refImages && refImages.length ? refImages : s.refImages,
-        }))
-        get().showToast('已填入画图', 'success')
-      },
+        retryOutput: async (sessionId, messageId, outputId) => {
+          if (!get().requireLogin()) return
+          try {
+            const res = await retryImageOutputApi({
+              sessionId,
+              messageId,
+              outputId,
+            })
+            const taskMeta: PendingTaskMeta = {
+              taskId: res.taskId,
+              sessionId,
+              messageId,
+            }
+            set((s) => ({
+              pendingTasks: [...s.pendingTasks, taskMeta],
+              sessions: s.sessions.map((sess) =>
+                sess.id === sessionId
+                  ? {
+                      ...sess,
+                      messages: sess.messages.map((m) =>
+                        m.id === messageId ? { ...m, outputs: res.outputs } : m,
+                      ),
+                    }
+                  : sess,
+              ),
+            }))
+            startPollingTask(taskMeta)
+          } catch (err) {
+            get().showToast((err as Error).message || '重试失败', 'danger')
+          }
+        },
 
-      useTemplateForCreation: (item) => {
-        const { sessions } = get()
-        let target = sessions.find((s) => s.kind === 'image' && s.messageCount === 0)
-        if (!target) {
-          const id = get().createSession('image')
-          target = get().sessions.find((s) => s.id === id)
-        }
-        set((s) => ({
-          activeSessionId: target ? target.id : s.activeSessionId,
-          draft: '',
-          activeRecipe: {
-            id: item.id,
-            title: item.title,
-            coverUrl: item.coverUrl,
-            prompt: item.prompt,
-            requiresImage: item.requiresImage,
-          },
-        }))
-      },
+        applyRecipeToImage: (prompt, refImages) => {
+          const { sessions, activeSessionId } = get()
+          const current = sessions.find((s) => s.id === activeSessionId)
+          let targetId = activeSessionId
 
-      findWorkOrOutput: (id) => {
-        if (!id) return null
-        const saved = get().works.find((w) => w.id === id)
-        if (saved) return { work: saved, savedInPortfolio: true }
+          if (!current || current.kind !== 'image') {
+            const existingEmpty = sessions.find(
+              (s) => s.kind === 'image' && s.messageCount === 0,
+            )
+            if (existingEmpty) {
+              targetId = existingEmpty.id
+            } else {
+              targetId = get().createSession('image')
+            }
+          }
 
-        const eph = get().ephemeralWorks.find((w) => w.id === id)
-        if (eph) return { work: eph, savedInPortfolio: false }
+          set((s) => ({
+            activeSessionId: targetId,
+            draft: prompt,
+            imageDraft: prompt,
+            activeRecipe: null,
+            refImages:
+              refImages && refImages.length > 0 ? refImages : s.refImages,
+          }))
+          get().showToast('已带入画图模式', 'success')
+        },
 
-        for (const sess of get().sessions) {
-          for (const msg of sess.messages) {
-            const out = msg.outputs?.find((o) => o.workId === id || o.id === id)
-            if (out && out.imageUrl) {
+        useTemplateForCreation: (item) => {
+          const { sessions, activeSessionId } = get()
+          const current = sessions.find((s) => s.id === activeSessionId)
+          let targetId = activeSessionId
+
+          if (!current || current.kind !== 'image') {
+            const existingEmpty = sessions.find(
+              (s) => s.kind === 'image' && s.messageCount === 0 && s.messages.length === 0,
+            )
+            if (existingEmpty) {
+              targetId = existingEmpty.id
+            } else {
+              targetId = get().createSession('image')
+            }
+          }
+
+          const cachedRatio = getCachedImageRatio(item.coverUrl)
+          const inferredRatio: AspectRatioId = cachedRatio
+            ? inferAspectRatioId(cachedRatio)
+            : '3:4'
+
+          const fullPrompt = (item.prompt || item.title).trim()
+          set({
+            activeSessionId: targetId,
+            draft: fullPrompt,
+            imageDraft: fullPrompt,
+            ratio: inferredRatio,
+            activeRecipe: {
+              id: item.id,
+              title: item.title,
+              coverUrl: item.coverUrl,
+              prompt: fullPrompt,
+              requiresImage: item.requiresImage,
+            },
+          })
+        },
+
+        loadInspirationFeed: async (params = {}) => {
+          const { category = 'all', q = '', page = 1, append = false } = params
+          const reqId = ++latestInspirationReqId
+          activeInspirationFilter = { category, q }
+          set({ inspirationLoading: true })
+          try {
+            const res = await fetchInspirationFeedApi({
+              category,
+              q,
+              page,
+              pageSize: 48,
+            })
+            if (reqId !== latestInspirationReqId) return
+            set((s) => {
+              if (!append && category === 'all' && !q && page === 1) {
+                return {
+                  inspirationItems: res.items,
+                  inspirationHasMore: res.hasMore,
+                  inspirationLoading: false,
+                }
+              }
+              const mergedMap = new Map<string, InspirationItem>()
+              if (append) {
+                for (const it of s.inspirationItems) mergedMap.set(it.id, it)
+              }
+              for (const it of res.items) mergedMap.set(it.id, it)
               return {
-                work: {
-                  id: out.workId || out.id,
-                  imageUrl: out.imageUrl,
-                  thumbUrl: out.imageUrl,
-                  originalUrl: out.originalUrl,
-                  prompt: out.prompt || msg.text || '',
-                  model: out.model || msg.model || 'gpt-image-2.5',
-                  size: out.size || msg.size || '3:4',
-                  aspectRatio: 1.33,
-                  publishedPostId: out.publishedPostId ?? null,
-                  createdAt: msg.createdAt,
-                },
-                savedInPortfolio: false,
+                inspirationItems: append
+                  ? Array.from(mergedMap.values())
+                  : res.items,
+                inspirationHasMore: res.hasMore,
+                inspirationLoading: false,
+              }
+            })
+          } catch {
+            if (reqId === latestInspirationReqId) {
+              set({ inspirationLoading: false })
+            }
+          }
+        },
+
+        ensureInspirationDetail: async (id) => {
+          const existing =
+            get().inspirationItems.find((i) => i.id === id) ||
+            get().favoritedItemsList.find((i) => i.id === id)
+          if (existing && existing.prompt) return existing
+          try {
+            const res = await fetchInspirationDetailApi(id)
+            set((s) => {
+              const existsInList = s.inspirationItems.some(
+                (i) => i.id === res.item.id,
+              )
+              return {
+                inspirationItems: existsInList
+                  ? s.inspirationItems.map((i) =>
+                      i.id === res.item.id ? res.item : i,
+                    )
+                  : [res.item, ...s.inspirationItems],
+              }
+            })
+            return res.item
+          } catch {
+            return existing || null
+          }
+        },
+
+        findWorkOrOutput: (id) => {
+          if (!id) return null
+          const state = get()
+          const inWorks = state.works.find((w) => w.id === id)
+          if (inWorks) return { work: inWorks, savedInPortfolio: true }
+
+          const inEphemeral = state.ephemeralWorks.find((w) => w.id === id)
+          if (inEphemeral) return { work: inEphemeral, savedInPortfolio: false }
+
+          for (const sess of state.sessions) {
+            for (const msg of sess.messages) {
+              for (const out of msg.outputs || []) {
+                if ((out.workId === id || out.id === id) && out.imageUrl) {
+                  return {
+                    work: {
+                      id: out.workId || out.id,
+                      imageUrl: out.imageUrl,
+                      thumbUrl: out.imageUrl,
+                      originalUrl: out.originalUrl,
+                      prompt: out.prompt || '光匣创作',
+                      model: out.model || 'gpt-image-2.5',
+                      size: out.size || '3:4',
+                      aspectRatio: 1.25,
+                      publishedPostId: out.publishedPostId ?? null,
+                      createdAt: msg.createdAt,
+                    },
+                    savedInPortfolio: false,
+                  }
+                }
               }
             }
           }
-        }
-        return null
-      },
+          return null
+        },
 
-      saveWorkManually: (work) => {
-        if (get().works.some((w) => w.id === work.id)) return
-        set((s) => ({
-          works: [work, ...s.works],
-          ephemeralWorks: s.ephemeralWorks.filter((w) => w.id !== work.id),
-        }))
-        get().showToast('已存入作品集', 'success')
-      },
+        saveWorkManually: async (work) => {
+          if (!get().requireLogin('请先登录后保存作品')) return
+          if (get().works.some((w) => w.id === work.id)) {
+            get().showToast('已在个人作品集中', 'default')
+            return
+          }
+          try {
+            const res = await saveWorkApi(work)
+            set((s) => ({
+              works: [res.work, ...s.works],
+            }))
+            get().showToast('已存入个人作品集', 'success')
+          } catch (err) {
+            get().showToast((err as Error).message || '保存失败', 'danger')
+          }
+        },
 
-      toggleLikeItem: (id) =>
-        set((s) => ({
-          inspirationItems: s.inspirationItems.map((it) =>
-            it.id === id
-              ? {
-                  ...it,
-                  liked: !it.liked,
-                  likesCount: Math.max(0, it.likesCount + (it.liked ? -1 : 1)),
-                }
-              : it,
-          ),
-        })),
+        toggleLikeItem: async (id) => {
+          if (!get().requireLogin('请先登录后点赞作品')) return
+          set((s) => ({
+            inspirationItems: s.inspirationItems.map((it) =>
+              it.id === id
+                ? {
+                    ...it,
+                    liked: !it.liked,
+                    likesCount: Math.max(
+                      0,
+                      it.likesCount + (it.liked ? -1 : 1),
+                    ),
+                  }
+                : it,
+            ),
+          }))
+          try {
+            const res = await toggleLikeApi(id)
+            set((s) => ({
+              inspirationItems: s.inspirationItems.map((it) =>
+                it.id === id
+                  ? { ...it, liked: res.liked, likesCount: res.likesCount }
+                  : it,
+              ),
+            }))
+          } catch {
+            // Keep optimistic UI
+          }
+        },
 
-      toggleFavoriteItem: (id) => {
-        const target = get().inspirationItems.find((i) => i.id === id)
-        set((s) => ({
-          inspirationItems: s.inspirationItems.map((it) =>
-            it.id === id ? { ...it, favorited: !it.favorited } : it,
-          ),
-        }))
-        if (target) {
-          get().showToast(target.favorited ? '已取消收藏' : '已收藏', 'success')
-        }
-      },
+        toggleFavoriteItem: async (id) => {
+          if (!get().requireLogin('请先登录后收藏灵感')) return
+          const targetItem =
+            get().inspirationItems.find((i) => i.id === id) ||
+            get().favoritedItemsList.find((i) => i.id === id)
 
-      deleteWork: (workId) => {
-        const prevWorks = get().works
-        const prevItems = get().inspirationItems
-        const work = prevWorks.find((w) => w.id === workId)
-        set({
-          works: prevWorks.filter((w) => w.id !== workId),
-          inspirationItems: work?.publishedPostId
-            ? prevItems.filter((it) => it.id !== work.publishedPostId)
-            : prevItems,
-        })
-        get().showToast('已删除作品', 'default', {
-          label: '撤销',
-          action: () => set({ works: prevWorks, inspirationItems: prevItems }),
-        })
-      },
+          set((s) => {
+            const nextFavorited = !targetItem?.favorited
+            const nextFavList = nextFavorited
+              ? targetItem
+                ? [
+                    { ...targetItem, favorited: true },
+                    ...s.favoritedItemsList.filter((f) => f.id !== id),
+                  ]
+                : s.favoritedItemsList
+              : s.favoritedItemsList.filter((f) => f.id !== id)
 
-      publishWorkToCommunity: ({ work, title, description, category, tags, showPrompt }) => {
-        const postId = `post-${Date.now()}`
-        const user = get().user
-        const savedWork = get().works.some((w) => w.id === work.id)
-        const newPost: InspirationItem = {
-          id: postId,
-          source: 'community',
-          title: title.trim() || '我的作品',
-          description: description.trim(),
-          prompt: showPrompt ? work.prompt : '',
-          coverUrl: work.imageUrl, // 公开成片封面
-          requiresImage: Boolean(work.originalUrl),
-          showPrompt,
+            return {
+              inspirationItems: s.inspirationItems.map((it) =>
+                it.id === id ? { ...it, favorited: nextFavorited } : it,
+              ),
+              favoritedItemsList: nextFavList,
+            }
+          })
+
+          try {
+            const res = await toggleFavoriteApi(id)
+            get().showToast(
+              res.favorited ? '已加入收藏' : '已取消收藏',
+              'default',
+            )
+          } catch (err) {
+            get().showToast((err as Error).message || '操作失败', 'danger')
+          }
+        },
+
+        deleteWork: async (workId) => {
+          const prevWorks = get().works
+          const prevItems = get().inspirationItems
+          const removed = prevWorks.find((w) => w.id === workId)
+          if (!removed) return
+
+          set({
+            works: prevWorks.filter((w) => w.id !== workId),
+            inspirationItems: removed.publishedPostId
+              ? prevItems.filter((i) => i.id !== removed.publishedPostId)
+              : prevItems,
+          })
+
+          if (get().loggedIn) {
+            void deleteWorkApi(workId).catch(() => {})
+          }
+
+          get().showToast('已删除作品', 'default', {
+            label: '撤销',
+            action: () => {
+              set({ works: prevWorks, inspirationItems: prevItems })
+              if (get().loggedIn) {
+                void restoreWorkApi(workId).catch(() => {})
+              }
+            },
+          })
+        },
+
+        publishWorkToCommunity: async ({
+          work,
+          title,
+          description,
           category,
-          tags: tags.length ? tags : ['人像写真'],
-          authorName: user.nickname || '光匣创作者',
-          authorAvatar: user.avatarUrl,
-          isMine: true,
-          aspectRatio: work.aspectRatio,
-          likesCount: 0,
-          remixesCount: 0,
-          liked: false,
-          favorited: false,
-          model: work.model,
-          size: work.size,
-          createdAt: '刚刚',
-        }
+          tags,
+          showPrompt,
+        }) => {
+          if (!get().requireLogin('请先登录后发布到灵感广场')) return
+          try {
+            const res = await publishCommunityPostApi({
+              workId: work.id,
+              imageUrl: work.imageUrl,
+              thumbUrl: work.thumbUrl,
+              prompt: work.prompt,
+              model: work.model,
+              size: work.size,
+              aspectRatio: work.aspectRatio,
+              requiresImage: Boolean(work.originalUrl),
+              title,
+              description,
+              category,
+              tags,
+              showPrompt,
+            })
 
-        set((s) => ({
-          inspirationItems: [newPost, ...s.inspirationItems],
-          works: savedWork
-            ? s.works.map((w) => (w.id === work.id ? { ...w, publishedPostId: postId } : w))
-            : [{ ...work, publishedPostId: postId }, ...s.works],
-          ephemeralWorks: s.ephemeralWorks.filter((w) => w.id !== work.id),
-          sessions: s.sessions.map((sess) => ({
-            ...sess,
-            messages: sess.messages.map((m) => ({
-              ...m,
-              outputs: m.outputs?.map((o) =>
-                o.workId === work.id ? { ...o, publishedPostId: postId } : o,
-              ),
-            })),
-          })),
-          publishWorkTarget: null,
-        }))
-        get().showToast('已发布到灵感广场', 'success')
-      },
+            set((s) => ({
+              publishWorkTarget: null,
+              inspirationItems: [
+                res.post,
+                ...s.inspirationItems.filter((i) => i.id !== res.post.id),
+              ],
+              works: s.works.some((w) => w.id === res.workId)
+                ? s.works.map((w) =>
+                    w.id === res.workId
+                      ? { ...w, publishedPostId: res.post.id }
+                      : w,
+                  )
+                : [
+                    {
+                      ...work,
+                      id: res.workId,
+                      publishedPostId: res.post.id,
+                    },
+                    ...s.works,
+                  ],
+              sessions: s.sessions.map((sess) => ({
+                ...sess,
+                messages: sess.messages.map((m) => ({
+                  ...m,
+                  outputs: m.outputs?.map((o) =>
+                    o.workId === work.id || o.id === work.id
+                      ? { ...o, workId: res.workId, publishedPostId: res.post.id }
+                      : o,
+                  ),
+                })),
+              })),
+            }))
 
-      unpublishCommunityPost: (postId) => {
-        const prevItems = get().inspirationItems
-        const prevWorks = get().works
-        set((s) => ({
-          inspirationItems: s.inspirationItems.filter((it) => it.id !== postId),
-          works: s.works.map((w) =>
-            w.publishedPostId === postId ? { ...w, publishedPostId: null } : w,
-          ),
-          sessions: s.sessions.map((sess) => ({
-            ...sess,
-            messages: sess.messages.map((m) => ({
-              ...m,
-              outputs: m.outputs?.map((o) =>
-                o.publishedPostId === postId ? { ...o, publishedPostId: null } : o,
-              ),
+            get().showToast('作品已发布到灵感广场', 'success')
+          } catch (err) {
+            get().showToast((err as Error).message || '发布失败', 'danger')
+          }
+        },
+
+        unpublishCommunityPost: async (postId) => {
+          if (!get().requireLogin()) return
+          const prevItems = get().inspirationItems
+          const prevWorks = get().works
+
+          set((s) => ({
+            inspirationItems: s.inspirationItems.filter((i) => i.id !== postId),
+            works: s.works.map((w) =>
+              w.publishedPostId === postId ? { ...w, publishedPostId: null } : w,
+            ),
+            sessions: s.sessions.map((sess) => ({
+              ...sess,
+              messages: sess.messages.map((m) => ({
+                ...m,
+                outputs: m.outputs?.map((o) =>
+                  o.publishedPostId === postId
+                    ? { ...o, publishedPostId: null }
+                    : o,
+                ),
+              })),
             })),
-          })),
-        }))
-        get().showToast('已从灵感广场移除', 'default', {
-          label: '撤销',
-          action: () => set({ inspirationItems: prevItems, works: prevWorks }),
-        })
-      },
-    }),
+          }))
+
+          try {
+            await unpublishCommunityPostApi(postId)
+            get().showToast('已从灵感广场下架', 'default', {
+              label: '撤销',
+              action: () => {
+                set({ inspirationItems: prevItems, works: prevWorks })
+                void restoreCommunityPostApi(postId).catch(() => {})
+              },
+            })
+          } catch (err) {
+            set({ inspirationItems: prevItems, works: prevWorks })
+            get().showToast((err as Error).message || '下架失败', 'danger')
+          }
+        },
+      }
+    },
     {
-      name: 'guangxia-studio-v2',
+      name: 'guangxia-studio-v4',
       partialize: (state) => ({
-        loggedIn: state.loggedIn,
-        user: state.user,
-        account: state.account,
-        logs: state.logs,
-        sessions: state.sessions,
-        activeSessionId: state.activeSessionId,
-        draft: state.draft,
-        activeRecipe: state.activeRecipe,
         imageModel: state.imageModel,
         ratio: state.ratio,
         count: state.count,
         quality: state.quality,
-        works: state.works,
-        ephemeralWorks: state.ephemeralWorks,
+        pendingTasks: state.pendingTasks,
       }),
     },
   ),

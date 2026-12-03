@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, BookmarkPlus, Download, PenLine, Send, Share2, Trash2 } from 'lucide-react'
+import { ArrowLeft, BookmarkPlus, Download, Maximize2, PenLine, Send, Share2, Trash2 } from 'lucide-react'
+import type { WorkItem } from '@guangxia/shared'
 import { useAppStore } from '../stores/useAppStore'
 import { BeforeAfterSlider } from '../components/BeforeAfterSlider'
+import { ImageLightbox } from '../components/ImageLightbox'
+import { buildFileDownloadUrl, fetchWorkByIdApi } from '../lib/api'
 
 export function ComparePage() {
   const { workId } = useParams()
@@ -19,12 +22,31 @@ export function ComparePage() {
   } = useAppStore()
 
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const resolved = findWorkOrOutput(workId)
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const [remoteResolved, setRemoteResolved] = useState<{
+    work: WorkItem
+    savedInPortfolio: boolean
+  } | null>(null)
+  const [loadingWork, setLoadingWork] = useState(false)
+
+  const localResolved = findWorkOrOutput(workId)
+  const resolved = localResolved || remoteResolved
+
+  useEffect(() => {
+    if (!workId || localResolved) return
+    setLoadingWork(true)
+    void fetchWorkByIdApi(workId)
+      .then((res) => setRemoteResolved(res))
+      .catch(() => {})
+      .finally(() => setLoadingWork(false))
+  }, [workId, localResolved])
 
   if (!resolved) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 px-6 text-center bg-[var(--bg-canvas)]">
-        <p className="text-[15px] font-medium text-[var(--ink-secondary)]">成片记录不存在或已删除</p>
+        <p className="text-[15px] font-medium text-[var(--ink-secondary)]">
+          {loadingWork ? '正在加载作品详情…' : '成片记录不存在或已删除'}
+        </p>
         <button
           type="button"
           onClick={() => navigate('/', { replace: true })}
@@ -39,27 +61,27 @@ export function ComparePage() {
   const { work, savedInPortfolio } = resolved
 
   const handleDownload = async () => {
+    const filename = `guangxia-${work.id}.jpg`
+    const downloadUrl = buildFileDownloadUrl(work.imageUrl, filename)
     try {
       const canShareFiles =
         typeof navigator.share === 'function' && typeof navigator.canShare === 'function'
       if (canShareFiles) {
-        const resp = await fetch(work.imageUrl)
+        const resp = await fetch(downloadUrl, { credentials: 'include' })
         const blob = await resp.blob()
-        const file = new File([blob], `guangxia-${work.id}.jpg`, { type: blob.type || 'image/jpeg' })
+        const file = new File([blob], filename, { type: blob.type || 'image/jpeg' })
         if (navigator.canShare({ files: [file] })) {
           await navigator.share({ files: [file], title: '光匣成片' })
           return
         }
       }
     } catch {
-      // 用户取消分享或跨域限制时回退为直接下载
+      // 用户取消分享或系统限制时回退为同域下载
     }
 
     const link = document.createElement('a')
-    link.href = work.imageUrl
-    link.download = `guangxia-${work.id}.jpg`
-    link.target = '_blank'
-    link.rel = 'noopener'
+    link.href = downloadUrl
+    link.download = filename
     link.click()
     showToast('已开始保存原图', 'success')
   }
@@ -123,9 +145,17 @@ export function ComparePage() {
           {work.originalUrl ? (
             <BeforeAfterSlider originalUrl={work.originalUrl} resultUrl={work.imageUrl} />
           ) : (
-            <div className="w-full h-full rounded-[22px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)]">
-              <img src={work.imageUrl} alt="成片" className="w-full h-full object-cover" />
-            </div>
+            <button
+              type="button"
+              aria-label="点击全屏预览成片"
+              onClick={() => setPreviewOpen(true)}
+              className="relative w-full h-full rounded-[22px] overflow-hidden bg-[var(--bg-recessed)] border border-[var(--border-subtle)] flex items-center justify-center cursor-zoom-in"
+            >
+              <img src={work.imageUrl} alt="成片" className="max-w-full max-h-full object-contain block" />
+              <span className="absolute bottom-3 right-3 w-8 h-8 rounded-full bg-black/50 backdrop-blur-md text-white flex items-center justify-center pointer-events-none">
+                <Maximize2 size={14} />
+              </span>
+            </button>
           )}
         </div>
 
@@ -195,6 +225,13 @@ export function ComparePage() {
           </button>
         </div>
       </footer>
+
+      <ImageLightbox
+        open={previewOpen}
+        images={[work.imageUrl]}
+        alt="成片高清预览"
+        onClose={() => setPreviewOpen(false)}
+      />
     </div>
   )
 }

@@ -4,10 +4,12 @@ import {
   ArrowDown,
   ArrowRight,
   Bookmark,
-  Camera,
   Check,
   Columns2,
+  Copy,
+  Download,
   History,
+  PenLine,
   RefreshCw,
   RotateCcw,
   Share2,
@@ -15,77 +17,265 @@ import {
   SquarePen,
   X,
 } from 'lucide-react'
-import type { InspirationItem, SessionKind, WorkItem } from '@guangxia/shared'
+import type {
+  AspectRatioId,
+  InspirationItem,
+  SessionKind,
+  TemplateCategoryId,
+  WorkItem,
+} from '@guangxia/shared'
 import { useAppStore } from '../stores/useAppStore'
 import { SegmentedControl } from '../components/SegmentedControl'
 import { ComposerDock } from '../components/ComposerDock'
 import { TabBar } from '../components/TabBar'
+import { ImageLightbox } from '../components/ImageLightbox'
+import { buildFileDownloadUrl } from '../lib/api'
 
-const QUICK_STARTERS: Array<{ label: string; prompt: string }> = [
-  {
-    label: '传图精修',
-    prompt: '保留人物真实五官与穿搭细节，优化自然窗光肤质与通透色彩，柔化杂乱背景。',
-  },
-  {
-    label: '胶片人像',
-    prompt: '午后咖啡馆窗边自然光人像，柯达 35mm 胶片轻微颗粒，暖金色逆光发丝与柔和散景。',
-  },
-  {
-    label: '商业棚拍',
-    prompt: '极简轻奢玻璃香水商业棚拍，柔光箱立体高光，浅灰微水泥台面与干净投影。',
-  },
-]
-
-const ASSISTANT_CARDS: Array<{
-  tag: string
+const HERO_SHOWCASE_PRESETS: Array<{
   title: string
   desc: string
+  modelBadge: string
+  ratio: AspectRatioId
+  category: TemplateCategoryId
+  matchRe: RegExp
+  excludeRe?: RegExp
   prompt: string
 }> = [
   {
-    tag: '调色改图',
-    title: '日常咖啡馆变电影感',
-    desc: '提炼王家卫/胶片光影描述',
-    prompt: '我想把一张日常咖啡馆抓拍照改成更有电影感的胶片色调，帮我写几组画面描述。',
+    title: '质感胶片人像',
+    desc: '用复古胶片色彩与柔和自然光，呈现细腻肤质与生动神态。',
+    modelBadge: 'Image 2.5',
+    ratio: '3:4',
+    category: 'film',
+    matchRe: /胶片|逆光|电影感|肖像/,
+    prompt:
+      '超写实 35mm 柯达胶片质感人像，午后温暖侧逆光柔和勾勒发丝轮廓，细腻真实肌肤纹理与自然通透色彩，85mm 定焦浅景深散景，情绪松弛自然，无文字无水印。',
   },
   {
-    tag: '自然光人像',
-    title: '海边日落逆光人像',
-    desc: '兼顾发丝金边与肤色通透',
-    prompt: '海边日落逆光人像，想要暖金色发丝光和 35mm 柯达胶片颗粒，怎么描述更出片？',
+    title: '商品图场景合成',
+    desc: '暖金光影搭配天然石材布景，打造高级商业静物大片。',
+    modelBadge: 'Image 2.5',
+    ratio: '4:3',
+    category: 'product',
+    matchRe: /香|瓶|杯|咖啡|托盘|护肤|腕表|耳机|样机|包装/,
+    excludeRe: /肖像|人像|女孩|女性|男子|男性/,
+    prompt:
+      '高端商业静物摄影，极简磨砂玻璃香氛瓶置于天然肌理洞石台面，干燥枝条光影斜射，暖金色摄影棚柔光漫反射，立体通透玻璃折射与细腻材质细节，杂志级商业画质。',
   },
   {
-    tag: '商业静物',
-    title: '极简木质调香水棚拍',
-    desc: '光影层次与材质细节控光',
-    prompt: '帮我设计一套极简木质调香水瓶商业棚拍的构图、台面材质和布光描述。',
-  },
-  {
-    tag: '创意海报',
-    title: '周末市集主视觉海报',
-    desc: '留白排版与温暖插画氛围',
-    prompt: '我想生成一张春季咖啡烘焙市集的复古质感竖版主视觉图，给我 2 套风格方向。',
+    title: '杂志感创意海报',
+    desc: '融合先锋构图与呼吸感留白排版，生成品牌级视觉封面。',
+    modelBadge: 'Image 2.5',
+    ratio: '3:4',
+    category: 'poster',
+    matchRe: /海报|杂志|视觉|封面|展览/,
+    prompt:
+      '极简现代主义展览视觉海报构图，柔和自然侧光与克制低饱和高级灰配色，主体置于黄金视觉焦点，上方与边缘预留呼吸感纯净版式空间，细腻纸张印刷肌理。',
   },
 ]
+
+const ASSISTANT_STARTERS: Array<{
+  title: string
+  meta: string
+  category: TemplateCategoryId
+  prompt: string
+}> = [
+  {
+    title: '质感胶片人像',
+    meta: '复古色彩与柔和逆光神态',
+    category: 'film',
+    prompt: '帮我写 2 套适合海边或街头的 35mm 质感胶片人像出图描述，兼顾柔和逆光与真实肤质。',
+  },
+  {
+    title: '日常照片改电影感',
+    meta: '保留构图，重塑故事感光影',
+    category: 'portrait',
+    prompt: '我想把一张日常随手拍改成更有故事感的电影胶片色调，帮我整理几组改图描述。',
+  },
+  {
+    title: '高级感商品静物',
+    meta: '石材柔光布景，突出器物细节',
+    category: 'product',
+    prompt: '帮我设计一套极简香氛瓶商业棚拍的构图、台面材质和柔光布光描述。',
+  },
+  {
+    title: '杂志感活动海报',
+    meta: '兼顾主视觉氛围与留白排版',
+    category: 'poster',
+    prompt: '我想生成一张周末咖啡市集的竖版杂志感主视觉图，给我 2 套不同风格方案。',
+  },
+]
+
+const ASSISTANT_CHIPS: Array<{ label: string; draft: string }> = [
+  { label: '扩写提示词', draft: '帮我把这个简单画面扩写成细节丰富的出图描述：' },
+  { label: '反推同款词', draft: '参考我上传的这张图，帮我提炼一套同款光影与风格描述。' },
+  { label: '推荐光影风格', draft: '拍室内窗边人像，有哪些好看的光影和胶片色调方案？' },
+]
+
+function renderFormattedAssistantText(text: string) {
+  const lines = text.split('\n')
+  return (
+    <div className="space-y-1.5 text-[14px] leading-relaxed text-[var(--ink-primary)]">
+      {lines.map((rawLine, lineIdx) => {
+        const trimmed = rawLine.trim()
+        if (!trimmed) return <div key={lineIdx} className="h-1" />
+        const bulletMatch = /^[-•*]\s+(.*)$/.exec(trimmed)
+        const content = bulletMatch ? bulletMatch[1] : trimmed
+        const parts = content.split(/(\*\*[^*]+\*\*)/g)
+        const rendered = parts.map((part, pIdx) => {
+          if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+            return (
+              <strong key={pIdx} className="font-semibold text-[var(--ink-primary)]">
+                {part.slice(2, -2)}
+              </strong>
+            )
+          }
+          return <span key={pIdx}>{part}</span>
+        })
+
+        if (bulletMatch) {
+          return (
+            <div key={lineIdx} className="flex items-start gap-2 pl-0.5">
+              <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[var(--ink-secondary)] shrink-0" />
+              <p className="flex-1">{rendered}</p>
+            </div>
+          )
+        }
+        return <p key={lineIdx}>{rendered}</p>
+      })}
+    </div>
+  )
+}
+
+function UserPromptBubble({
+  text,
+  onCopy,
+}: {
+  text: string
+  onCopy: () => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const isLong = text.length > 72
+
+  return (
+    <div className="max-w-[85%] px-3.5 py-2.5 rounded-[20px] rounded-br-[6px] bg-[var(--obsidian)] text-white text-[14px] leading-relaxed shadow-[var(--shadow-card)]">
+      <p className={isLong && !expanded ? 'line-clamp-3' : 'whitespace-pre-wrap'}>
+        {text}
+      </p>
+      {isLong && (
+        <div className="mt-1.5 pt-1.5 border-t border-white/12 flex items-center justify-between gap-3 text-[12px] text-white/75">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="font-medium hover:text-white"
+          >
+            {expanded ? '收起' : '展开全文'}
+          </button>
+          <button
+            type="button"
+            onClick={onCopy}
+            className="flex items-center gap-1 hover:text-white"
+          >
+            <Copy className="w-3 h-3" />
+            <span>复制</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function GeneratingCard({
+  stageText,
+  progress,
+  size,
+  onCancel,
+}: {
+  stageText?: string
+  progress?: number
+  size?: string
+  onCancel: () => void
+}) {
+  const [elapsed, setElapsed] = useState(1)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setElapsed((s) => s + 1)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const aspectClass =
+    size === '1:1'
+      ? 'aspect-square max-w-[250px]'
+      : size === '4:3' || size === '16:9'
+        ? 'aspect-[4/3] max-w-[290px]'
+        : 'aspect-[3/4] max-w-[250px]'
+
+  const pct = Math.max(8, Math.min(98, progress ?? 22))
+
+  return (
+    <div
+      className={`${aspectClass} w-full rounded-[20px] shimmer-develop border border-[var(--border-subtle)] shadow-[var(--shadow-card)] p-3.5 flex flex-col justify-between`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="px-2.5 py-1 rounded-full bg-white/90 text-[12px] font-semibold text-[var(--ink-primary)] truncate">
+          {stageText || '解析构图与主体…'}
+        </span>
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label="取消本次生成"
+          className="h-7 px-2 rounded-full bg-black/8 hover:bg-black/14 text-[12px] font-medium text-[var(--ink-secondary)] flex items-center gap-0.5 shrink-0 press-scale"
+        >
+          <X className="w-3 h-3" />
+          <span>取消</span>
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between text-[12px] font-mono-num text-[var(--ink-secondary)]">
+          <span>已用时 {elapsed}s</span>
+          <span className="font-semibold text-[var(--ink-primary)]">{pct}%</span>
+        </div>
+        <div className="w-full h-1.5 rounded-full bg-white/85 overflow-hidden">
+          <div
+            className="h-full rounded-full bg-[var(--obsidian)] transition-all duration-500 ease-[var(--ease-out-expo)]"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export function CreatePage() {
   const navigate = useNavigate()
   const {
+    loggedIn,
+    account,
     sessions,
     activeSessionId,
     switchMode,
     createSession,
     setDrawerOpen,
     setDraft,
+    addRefImage,
+    refImages,
+    setImageParams,
+    setActiveRecipe,
     sendPrompt,
+    cancelGenerationTask,
+    triggerPhotoPicker,
     useTemplateForCreation,
     applyRecipeToImage,
     retryOutput,
     openPublishSheet,
     saveWorkManually,
     inspirationItems,
+    generatingRecipeMessageId,
     works,
     user,
+    showToast,
   } = useAppStore()
 
   const activeSession =
@@ -99,16 +289,61 @@ export function CreatePage() {
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
+  const heroCards = useMemo(() => {
+    const pool = inspirationItems.filter((i) => i.coverUrl)
+    return HERO_SHOWCASE_PRESETS.map((preset, idx) => {
+      const exactMatch = pool.find(
+        (tpl) =>
+          preset.matchRe.test(`${tpl.title} ${tpl.tags.join(' ')}`) &&
+          (!preset.excludeRe || !preset.excludeRe.test(tpl.title)),
+      )
+      const catMatch = pool.find(
+        (tpl) =>
+          tpl.category === preset.category &&
+          (!preset.excludeRe || !preset.excludeRe.test(tpl.title)),
+      )
+      const fallback = pool[(idx * 5 + 2) % Math.max(1, pool.length)]
+      const chosen = exactMatch || catMatch || fallback
+      return {
+        ...preset,
+        coverUrl: chosen?.coverUrl || '',
+      }
+    })
+  }, [inspirationItems])
+
   const featuredFour = useMemo<InspirationItem[]>(() => {
     const templates = inspirationItems.filter((i) => i.source === 'template')
     if (templates.length <= 4) return templates
-    const start = (shuffleStep * 4) % templates.length
+    const start = (shuffleStep * 4 + 3) % templates.length
     const list: InspirationItem[] = []
     for (let i = 0; i < 4; i++) {
       list.push(templates[(start + i) % templates.length])
     }
     return list
   }, [inspirationItems, shuffleStep])
+
+  const assistantRows = useMemo(() => {
+    const fallbackPool = inspirationItems.filter((i) => i.coverUrl)
+    return ASSISTANT_STARTERS.map((item, idx) => {
+      const matched =
+        inspirationItems.find(
+          (tpl) => tpl.category === item.category && tpl.coverUrl,
+        ) || fallbackPool[(idx * 3 + 1) % Math.max(1, fallbackPool.length)]
+      return {
+        ...item,
+        thumbUrl: matched?.coverUrl || '',
+      }
+    })
+  }, [inspirationItems])
+
+  // Signature of latest message/output state so scroll stays pinned when recipes/images finish
+  const threadActivitySig = useMemo(() => {
+    const last = messages[messages.length - 1]
+    if (!last) return 'empty'
+    const outStatuses = (last.outputs || []).map((o) => o.status).join(',')
+    const rcpLen = last.recipes?.length || 0
+    return `${activeSessionId}|${messages.length}|${last.id}|${outStatuses}|${rcpLen}|${generatingRecipeMessageId || ''}`
+  }, [activeSessionId, messages, generatingRecipeMessageId])
 
   const scrollToLatest = (smooth = true) => {
     const el = scrollRef.current
@@ -120,13 +355,18 @@ export function CreatePage() {
   }
 
   useEffect(() => {
-    scrollToLatest(false)
-  }, [activeSessionId, messages.length])
+    if (messages.length > 0) {
+      scrollToLatest(true)
+    } else if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0
+    }
+  }, [threadActivitySig, messages.length, mode])
 
   const handleScroll = () => {
     const el = scrollRef.current
     if (!el) return
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    const distanceFromBottom =
+      el.scrollHeight - el.scrollTop - el.clientHeight
     setShowScrollBottom(distanceFromBottom > 140 && messages.length > 0)
   }
 
@@ -134,9 +374,34 @@ export function CreatePage() {
     setDraft(prompt)
     if (autoSend) {
       window.setTimeout(() => {
-        sendPrompt()
+        void sendPrompt()
       }, 20)
     }
+  }
+
+  const handleTryShowcase = (card: (typeof heroCards)[number]) => {
+    setActiveRecipe(null)
+    setDraft(card.prompt)
+    setImageParams({ ratio: card.ratio })
+    showToast(`已填入「${card.title}」描述`)
+  }
+
+  const handleApplyFeaturedTemplate = (item: InspirationItem) => {
+    useTemplateForCreation(item)
+    if (item.requiresImage && refImages.length === 0) {
+      triggerPhotoPicker()
+    } else {
+      showToast(`已载入同款「${item.title.slice(0, 10)}」`)
+    }
+  }
+
+  const handleDownloadImage = (imageUrl: string, id: string) => {
+    const filename = `guangxia-${id.slice(0, 8)}.jpg`
+    const link = document.createElement('a')
+    link.href = buildFileDownloadUrl(imageUrl, filename)
+    link.download = filename
+    link.click()
+    showToast('已开始保存高清原图', 'success')
   }
 
   const isSavedWork = (workId?: string) =>
@@ -159,7 +424,7 @@ export function CreatePage() {
     prompt: o.prompt || 'AI 影像创作',
     model: o.model || 'gpt-image-2.5',
     size: o.size || '3:4',
-    aspectRatio: 1.25,
+    aspectRatio: 0.75,
     publishedPostId: o.publishedPostId ?? null,
     createdAt: '刚刚',
   })
@@ -167,12 +432,12 @@ export function CreatePage() {
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-canvas)] relative">
       {/* Floating Translucent Glass Header */}
-      <header className="shrink-0 z-20 glass-bar border-b border-[var(--border-subtle)] px-3 h-14 flex items-center justify-between gap-2">
+      <header className="shrink-0 z-20 glass-bar border-b border-[var(--border-subtle)] px-3 h-13 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setDrawerOpen(true)}
           aria-label="历史会话"
-          className="w-11 h-11 rounded-full flex items-center justify-center text-[var(--ink-primary)] hover:bg-[var(--bg-recessed)] press-scale"
+          className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ink-primary)] hover:bg-[var(--bg-recessed)] press-scale"
         >
           <History className="w-5 h-5" />
         </button>
@@ -183,19 +448,32 @@ export function CreatePage() {
           value={mode}
           onChange={switchMode}
           options={[
-            { value: 'image', label: '画图', dot: true },
+            { value: 'image', label: '画图' },
             { value: 'assistant', label: '助手' },
           ]}
         />
 
-        <button
-          type="button"
-          onClick={() => createSession(mode)}
-          aria-label="新建会话"
-          className="w-11 h-11 rounded-full flex items-center justify-center text-[var(--ink-primary)] hover:bg-[var(--bg-recessed)] press-scale"
-        >
-          <SquarePen className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-1">
+          {loggedIn && (
+            <button
+              type="button"
+              onClick={() => navigate('/credits')}
+              aria-label="查看创作积分"
+              className="h-8 px-2.5 rounded-full bg-[var(--bg-recessed)] text-[12px] font-semibold font-mono-num text-[var(--ink-primary)] flex items-center gap-1 press-scale"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>{Math.round(account.creditsBalance)}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => createSession(mode)}
+            aria-label="新建会话"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ink-primary)] hover:bg-[var(--bg-recessed)] press-scale"
+          >
+            <SquarePen className="w-5 h-5" />
+          </button>
+        </div>
       </header>
 
       {/* Scrollable Workspace / Thread */}
@@ -206,135 +484,205 @@ export function CreatePage() {
       >
         {messages.length === 0 ? (
           mode === 'image' ? (
-            <div className="px-4 pt-4 pb-5 space-y-4">
+            <div className="pt-3.5 pb-4 space-y-3.5">
               {!user.boundGroupAllowsImage && (
-                <button
-                  type="button"
-                  onClick={() => navigate('/settings')}
-                  className="w-full px-3.5 py-2.5 rounded-[16px] bg-[var(--status-warning-soft)] border border-[rgba(146,64,14,0.18)] flex items-center justify-between gap-2 text-left press-scale"
-                >
-                  <span className="text-[12px] font-medium text-[var(--status-warning)]">
-                    当前线路「{user.boundGroupName}」仅支持对话，点此切换生图线路
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-[var(--status-warning)] shrink-0" />
-                </button>
+                <div className="px-4">
+                  <button
+                    type="button"
+                    onClick={() => navigate('/settings')}
+                    className="w-full px-3.5 py-2.5 rounded-[16px] bg-[var(--status-warning-soft)] border border-[rgba(146,64,14,0.18)] flex items-center justify-between gap-2 text-left press-scale"
+                  >
+                    <span className="text-[12px] font-medium text-[var(--status-warning)]">
+                      当前线路「{user.boundGroupName}」仅支持对话，点此切换生图线路
+                    </span>
+                    <ArrowRight className="w-4 h-4 text-[var(--status-warning)] shrink-0" />
+                  </button>
+                </div>
               )}
 
-              <div>
-                <h1 className="text-[22px] leading-tight font-bold tracking-tight text-[var(--ink-primary)]">
-                  今天想拍什么画面？
+              <div className="px-4">
+                <h1 className="text-[21px] leading-tight font-bold tracking-tight text-[var(--ink-primary)]">
+                  你好，想创作什么？
                 </h1>
-                <p className="text-[13px] text-[var(--ink-secondary)] mt-1">
-                  选一个同款直接开拍，或点击左下角上传你的照片
-                </p>
               </div>
 
-              {/* 3 Quick-Start Capsules */}
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                {QUICK_STARTERS.map((q) => (
-                  <button
-                    key={q.label}
-                    type="button"
-                    onClick={() => handleQuickPrompt(q.prompt)}
-                    className="h-10 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] text-[13px] font-semibold text-[var(--ink-primary)] whitespace-nowrap shrink-0 flex items-center gap-1.5 press-scale"
+              {/* Horizontal Editorial Showcase Cards */}
+              <div
+                aria-label="场景推荐"
+                className="flex items-stretch gap-3 overflow-x-auto no-scrollbar px-4 snap-x snap-mandatory"
+              >
+                {heroCards.map((card, idx) => (
+                  <div
+                    key={card.title}
+                    onClick={() => handleTryShowcase(card)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        handleTryShowcase(card)
+                      }
+                    }}
+                    style={{ animationDelay: `${idx * 45}ms` }}
+                    className="w-[238px] shrink-0 snap-start rounded-[18px] overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] flex flex-col cursor-pointer press-scale anim-card-in"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span>{q.label}</span>
-                  </button>
+                    <div className="relative aspect-[16/10] w-full overflow-hidden bg-[var(--bg-recessed)]">
+                      {card.coverUrl ? (
+                        <img
+                          src={card.coverUrl}
+                          alt={card.title}
+                          className="w-full h-full object-cover object-top"
+                        />
+                      ) : (
+                        <div className="w-full h-full shimmer-develop" />
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 pt-8 pb-2 px-3 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-end justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="inline-block px-1.5 py-0.5 rounded-[5px] bg-black/50 backdrop-blur-xs text-[12px] leading-none font-medium text-white/90 mb-1">
+                            {card.modelBadge}
+                          </span>
+                          <p className="text-[14px] font-bold text-white truncate">
+                            {card.title}
+                          </p>
+                        </div>
+                        <span className="h-7 px-2.5 rounded-full bg-white/22 backdrop-blur-md border border-white/35 text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
+                          试一试
+                        </span>
+                      </div>
+                    </div>
+                    <p className="px-3 py-2 text-[12px] leading-relaxed text-[var(--ink-secondary)] line-clamp-2">
+                      {card.desc}
+                    </p>
+                  </div>
                 ))}
               </div>
 
-              {/* Featured 2x2 Showcase */}
-              <section aria-label="精选同款">
-                <div className="flex items-center justify-between mb-2.5">
+              {/* Featured 2x2 Curated Templates (Click card -> Detail, Click 做同款 -> Load into Composer) */}
+              <section aria-label="灵感同款" className="px-4">
+                <div className="flex items-center justify-between mb-2">
                   <span className="text-[14px] font-semibold text-[var(--ink-primary)]">
-                    精选同款
+                    灵感同款
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShuffleStep((v) => v + 1)}
-                    className="h-10 px-3 -mr-2 rounded-full flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-recessed)] press-scale"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>换一批</span>
-                  </button>
+                  <div className="flex items-center gap-1 -mr-2">
+                    <button
+                      type="button"
+                      onClick={() => setShuffleStep((v) => v + 1)}
+                      className="h-8 px-2.5 rounded-full flex items-center gap-1 text-[12px] font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-recessed)] press-scale"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>换一换</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/inspiration')}
+                      className="h-8 px-2.5 rounded-full flex items-center gap-0.5 text-[12px] font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-recessed)] press-scale"
+                    >
+                      <span>全部</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   {featuredFour.map((item, idx) => (
-                    <button
+                    <article
                       key={`${item.id}-${shuffleStep}`}
-                      type="button"
-                      onClick={() => useTemplateForCreation(item)}
-                      style={{ animationDelay: `${idx * 45}ms` }}
-                      className="group rounded-[18px] overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] text-left flex flex-col press-scale anim-card-in"
+                      style={{ animationDelay: `${idx * 40}ms` }}
+                      className="group rounded-[18px] overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] flex flex-col anim-card-in"
                     >
-                      <div className="relative aspect-[4/3.5] w-full overflow-hidden bg-[var(--bg-recessed)]">
-                        <img
-                          src={item.coverUrl}
-                          alt={item.title}
-                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        />
-                        {item.requiresImage && (
-                          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-[rgba(20,21,26,0.72)] backdrop-blur-md text-white text-[12px] font-medium flex items-center gap-1">
-                            <Camera className="w-3 h-3" />
-                            <span>可传图</span>
-                          </span>
-                        )}
+                      <div className="relative aspect-[3/3.6] w-full overflow-hidden bg-[var(--bg-recessed)]">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/inspiration/${item.id}`)}
+                          className="block w-full h-full text-left"
+                        >
+                          <img
+                            src={item.coverUrl}
+                            alt={item.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            handleApplyFeaturedTemplate(item)
+                          }}
+                          className="absolute bottom-2 right-2 h-7 px-2.5 rounded-full bg-black/58 hover:bg-black/75 backdrop-blur-md border border-white/20 text-white text-[12px] font-semibold flex items-center press-scale"
+                        >
+                          做同款
+                        </button>
                       </div>
-                      <div className="px-2.5 py-2 bg-[var(--bg-surface)]">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/inspiration/${item.id}`)}
+                        className="px-2.5 py-2 bg-[var(--bg-surface)] text-left"
+                      >
                         <p className="text-[13px] font-semibold text-[var(--ink-primary)] line-clamp-1">
                           {item.title}
                         </p>
-                      </div>
-                    </button>
+                      </button>
+                    </article>
                   ))}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => navigate('/inspiration')}
-                  className="mt-3 w-full h-11 rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] flex items-center justify-center gap-1.5 text-[13px] font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] press-scale"
-                >
-                  <span>探索灵感广场更多风格</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
               </section>
             </div>
           ) : (
-            <div className="px-4 pt-5 pb-5 space-y-4">
+            <div className="px-4 pt-4 pb-5 space-y-3.5">
               <div>
-                <h1 className="text-[22px] leading-tight font-bold tracking-tight text-[var(--ink-primary)]">
-                  聊聊画面想法
+                <h1 className="text-[21px] leading-tight font-bold tracking-tight text-[var(--ink-primary)]">
+                  不确定怎么描述画面？
                 </h1>
                 <p className="text-[13px] text-[var(--ink-secondary)] mt-1">
-                  说说场景或参考需求，助手会整理出能直接出图的画面方案
+                  说说模糊想法或传张参考图，帮你打磨成可直接出图的方案
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                {ASSISTANT_CARDS.map((card, idx) => (
+              <section
+                aria-label="灵感方向"
+                className="rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] divide-y divide-[var(--border-subtle)] overflow-hidden anim-card-in"
+              >
+                {assistantRows.map((row) => (
                   <button
-                    key={card.title}
+                    key={row.title}
                     type="button"
-                    onClick={() => handleQuickPrompt(card.prompt, true)}
-                    style={{ animationDelay: `${idx * 45}ms` }}
-                    className="rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[116px] press-scale anim-card-in"
+                    onClick={() => handleQuickPrompt(row.prompt, true)}
+                    className="w-full px-3.5 py-3 flex items-center gap-3 text-left hover:bg-[var(--bg-canvas)]/70 active:bg-[var(--bg-recessed)]/70 transition-colors"
                   >
-                    <div>
-                      <span className="inline-block px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-ink)] text-[12px] font-semibold">
-                        {card.tag}
-                      </span>
-                      <p className="text-[14px] font-semibold text-[var(--ink-primary)] mt-2 leading-snug">
-                        {card.title}
+                    {row.thumbUrl ? (
+                      <img
+                        src={row.thumbUrl}
+                        alt={row.title}
+                        className="w-[48px] h-[48px] rounded-[12px] object-cover object-top bg-[var(--bg-recessed)] border border-[var(--border-subtle)] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-[48px] h-[48px] rounded-[12px] shimmer-develop border border-[var(--border-subtle)] shrink-0" />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[14px] font-semibold text-[var(--ink-primary)] truncate">
+                        {row.title}
                       </p>
-                      <p className="text-[12px] text-[var(--ink-muted)] mt-1 line-clamp-2">
-                        {card.desc}
+                      <p className="text-[12px] text-[var(--ink-muted)] mt-0.5 line-clamp-1">
+                        {row.meta}
                       </p>
                     </div>
-                    <div className="flex items-center justify-end text-[var(--ink-secondary)]">
-                      <ArrowRight className="w-4 h-4" />
-                    </div>
+                    <span className="h-7 px-2.5 rounded-full bg-[var(--bg-recessed)] text-[12px] font-semibold text-[var(--ink-primary)] flex items-center justify-center shrink-0">
+                      提问
+                    </span>
+                  </button>
+                ))}
+              </section>
+
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {ASSISTANT_CHIPS.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={() => handleQuickPrompt(chip.draft)}
+                    className="h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] text-[12px] font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] whitespace-nowrap shrink-0 press-scale"
+                  >
+                    {chip.label}
                   </button>
                 ))}
               </div>
@@ -344,7 +692,10 @@ export function CreatePage() {
           <div className="px-4 py-4 space-y-5">
             {messages.map((msg) =>
               msg.role === 'user' ? (
-                <div key={msg.id} className="flex flex-col items-end gap-2 anim-card-in">
+                <div
+                  key={msg.id}
+                  className="flex flex-col items-end gap-2 anim-card-in"
+                >
                   {msg.refImages && msg.refImages.length > 0 && (
                     <div className="flex items-center gap-1.5 flex-wrap justify-end">
                       {msg.refImages.map((src, idx) => (
@@ -352,58 +703,45 @@ export function CreatePage() {
                           key={`${src.slice(0, 20)}-${idx}`}
                           type="button"
                           onClick={() => setLightboxUrl(src)}
-                          className="w-16 h-16 rounded-[14px] overflow-hidden border border-[var(--border-subtle)] shadow-[var(--shadow-card)] bg-[var(--bg-recessed)] press-scale"
+                          className="w-15 h-15 rounded-[13px] overflow-hidden border border-[var(--border-subtle)] shadow-[var(--shadow-card)] bg-[var(--bg-recessed)] press-scale"
                         >
                           <img
                             src={src}
                             alt={`参考图 ${idx + 1}`}
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-cover object-top"
                           />
                         </button>
                       ))}
                     </div>
                   )}
-                  <div className="max-w-[84%] px-4 py-2.5 rounded-[20px] rounded-br-[6px] bg-[var(--obsidian)] text-white text-[14px] leading-relaxed shadow-[var(--shadow-card)]">
-                    {msg.text}
-                  </div>
+                  <UserPromptBubble
+                    text={msg.text}
+                    onCopy={() => {
+                      navigator.clipboard?.writeText(msg.text)
+                      showToast('已复制描述')
+                    }}
+                  />
                 </div>
               ) : (
                 <div key={msg.id} className="space-y-3 anim-card-in">
-                  {msg.text && (
-                    <p className="text-[14px] leading-relaxed text-[var(--ink-primary)]">
-                      {msg.text}
-                    </p>
-                  )}
+                  {msg.text && renderFormattedAssistantText(msg.text)}
 
-                  {/* Generated Images */}
                   {msg.outputs && msg.outputs.length > 0 && (
                     <div
                       className={`grid gap-2.5 ${
-                        msg.outputs.length === 1 ? 'grid-cols-1 max-w-[88%]' : 'grid-cols-2'
+                        msg.outputs.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
                       }`}
                     >
                       {msg.outputs.map((out) => {
                         if (out.status === 'generating') {
                           return (
-                            <div
+                            <GeneratingCard
                               key={out.id}
-                              className="aspect-[3/4] rounded-[18px] shimmer-develop border border-[var(--border-subtle)] p-3.5 flex flex-col justify-between"
-                            >
-                              <div className="flex items-center justify-between">
-                                <span className="px-2 py-0.5 rounded-full bg-white/80 text-[12px] font-semibold text-[var(--ink-primary)]">
-                                  {out.stageText || '显影中…'}
-                                </span>
-                                <span className="text-[12px] font-semibold font-mono-num text-[var(--ink-secondary)]">
-                                  {out.progress ?? 30}%
-                                </span>
-                              </div>
-                              <div className="w-full h-1.5 rounded-full bg-white/75 overflow-hidden">
-                                <div
-                                  className="h-full rounded-full bg-[var(--accent)] transition-all duration-300 ease-[var(--ease-out-expo)]"
-                                  style={{ width: `${out.progress ?? 30}%` }}
-                                />
-                              </div>
-                            </div>
+                              stageText={out.stageText}
+                              progress={out.progress}
+                              size={out.size}
+                              onCancel={() => void cancelGenerationTask(msg.id)}
+                            />
                           )
                         }
 
@@ -411,17 +749,21 @@ export function CreatePage() {
                           return (
                             <div
                               key={out.id}
-                              className="aspect-[3/4] rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 flex flex-col items-center justify-center text-center gap-2.5"
+                              className="max-w-[270px] rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 flex flex-col items-start gap-2.5 shadow-[var(--shadow-card)]"
                             >
-                              <p className="text-[13px] font-medium text-[var(--ink-secondary)]">
-                                {out.errorMessage || '画面显影中断'}
+                              <p className="text-[13px] leading-relaxed text-[var(--ink-secondary)]">
+                                {out.errorMessage || '画面显影中断，请重新尝试'}
                               </p>
                               <button
                                 type="button"
                                 onClick={() =>
-                                  retryOutput(activeSession.id, msg.id, out.id)
+                                  void retryOutput(
+                                    activeSession.id,
+                                    msg.id,
+                                    out.id,
+                                  )
                                 }
-                                className="h-10 px-4 rounded-full bg-[var(--obsidian)] text-white text-[12px] font-semibold flex items-center gap-1.5 press-scale"
+                                className="h-9 px-3.5 rounded-full bg-[var(--obsidian)] text-white text-[12px] font-semibold flex items-center gap-1.5 press-scale"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
                                 <span>重新生成</span>
@@ -437,9 +779,13 @@ export function CreatePage() {
                         return (
                           <div
                             key={out.id}
-                            className="rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] overflow-hidden anim-photo-reveal"
+                            className={`${
+                              msg.outputs && msg.outputs.length === 1
+                                ? 'w-fit max-w-[84%]'
+                                : 'w-full'
+                            } rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] overflow-hidden anim-photo-reveal`}
                           >
-                            <div className="relative aspect-[3/4] bg-[var(--bg-recessed)]">
+                            <div className="relative bg-[var(--bg-recessed)]">
                               <img
                                 src={out.imageUrl}
                                 alt={out.prompt || '生成作品'}
@@ -450,13 +796,13 @@ export function CreatePage() {
                                     setLightboxUrl(out.imageUrl)
                                   }
                                 }}
-                                className="w-full h-full object-cover cursor-pointer"
+                                className="w-auto max-w-full h-auto max-h-[380px] object-contain block mx-auto cursor-zoom-in"
                               />
                               {out.originalUrl && (
                                 <button
                                   type="button"
                                   onClick={() => navigate(`/compare/${workId}`)}
-                                  className="absolute top-2.5 left-2.5 h-8 px-2.5 rounded-full bg-black/55 backdrop-blur-md text-white text-[12px] font-medium flex items-center gap-1 press-scale"
+                                  className="absolute top-2.5 left-2.5 h-7 px-2.5 rounded-full bg-black/55 backdrop-blur-md text-white text-[12px] font-medium flex items-center gap-1 press-scale"
                                 >
                                   <Columns2 className="w-3.5 h-3.5" />
                                   <span>对比原图</span>
@@ -464,50 +810,83 @@ export function CreatePage() {
                               )}
                             </div>
 
-                            <div className="px-2.5 py-2 flex items-center justify-between gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openPublishSheet(buildWorkFromOutput(out))
-                                }
-                                className={`h-9 px-2.5 rounded-full text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap press-scale ${
-                                  published
-                                    ? 'bg-[var(--status-success-soft)] text-[var(--status-success)]'
-                                    : 'bg-[var(--bg-recessed)] text-[var(--ink-primary)]'
-                                }`}
-                              >
-                                <Share2 className="w-3.5 h-3.5" />
-                                <span>{published ? '已发布' : '发广场'}</span>
-                              </button>
-
+                            {/* Action Bar: Continue Editing / Download / Publish / Save / Retry */}
+                            <div className="px-2.5 py-2 flex items-center justify-between gap-1.5 bg-[var(--bg-surface)]">
                               <div className="flex items-center gap-1">
+                                {out.imageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      addRefImage(out.imageUrl!)
+                                      showToast('已载入参考图槽，可输入修改意见')
+                                    }}
+                                    className="h-8 px-2.5 rounded-full bg-[var(--bg-recessed)] hover:bg-[var(--bg-pressed)] text-[12px] font-semibold text-[var(--ink-primary)] flex items-center gap-1 whitespace-nowrap press-scale"
+                                  >
+                                    <PenLine className="w-3 h-3" />
+                                    <span>改图</span>
+                                  </button>
+                                )}
+
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    saveWorkManually(buildWorkFromOutput(out))
+                                    openPublishSheet(buildWorkFromOutput(out))
                                   }
-                                  aria-label={saved ? '已存至作品集' : '存至作品集'}
-                                  className={`w-9 h-9 rounded-full flex items-center justify-center press-scale ${
-                                    saved
-                                      ? 'text-[var(--accent-ink)] bg-[var(--accent-soft)]'
-                                      : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-recessed)]'
+                                  className={`h-8 px-2.5 rounded-full text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap press-scale ${
+                                    published
+                                      ? 'bg-[var(--status-success-soft)] text-[var(--status-success)]'
+                                      : 'bg-[var(--bg-recessed)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                                   }`}
                                 >
-                                  {saved ? (
-                                    <Check className="w-4 h-4" />
-                                  ) : (
-                                    <Bookmark className="w-4 h-4" />
-                                  )}
+                                  <Share2 className="w-3 h-3" />
+                                  <span>{published ? '已发' : '发广场'}</span>
                                 </button>
+                              </div>
+
+                              <div className="flex items-center gap-0.5">
+                                {out.imageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDownloadImage(out.imageUrl!, workId)
+                                    }
+                                    aria-label="保存原图"
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--ink-secondary)] hover:bg-[var(--bg-recessed)] hover:text-[var(--ink-primary)] press-scale"
+                                  >
+                                    <Download className="w-4 h-4" />
+                                  </button>
+                                )}
+                                {!saved && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void saveWorkManually(
+                                        buildWorkFromOutput(out),
+                                      )
+                                    }
+                                    aria-label="存至作品集"
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--ink-secondary)] hover:bg-[var(--bg-recessed)] press-scale"
+                                  >
+                                    {saved ? (
+                                      <Check className="w-4 h-4" />
+                                    ) : (
+                                      <Bookmark className="w-4 h-4" />
+                                    )}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    retryOutput(activeSession.id, msg.id, out.id)
+                                    void retryOutput(
+                                      activeSession.id,
+                                      msg.id,
+                                      out.id,
+                                    )
                                   }
-                                  aria-label="再画一张"
-                                  className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--ink-secondary)] hover:bg-[var(--bg-recessed)] press-scale"
+                                  aria-label="重新生成一张"
+                                  className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--ink-secondary)] hover:bg-[var(--bg-recessed)] hover:text-[var(--ink-primary)] press-scale"
                                 >
-                                  <RotateCcw className="w-4 h-4" />
+                                  <RotateCcw className="w-3.5 h-3.5" />
                                 </button>
                               </div>
                             </div>
@@ -517,7 +896,6 @@ export function CreatePage() {
                     </div>
                   )}
 
-                  {/* Assistant Recipe Cards */}
                   {msg.recipes && msg.recipes.length > 0 && (
                     <div className="space-y-2.5">
                       {msg.recipes.map((rcp) => (
@@ -526,26 +904,53 @@ export function CreatePage() {
                           className="rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] p-3.5 space-y-2.5 anim-card-in"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-ink)] text-[12px] font-semibold">
+                            <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--border-subtle)] text-[var(--ink-primary)] text-[12px] font-semibold">
                               {rcp.badge}
                             </span>
-                            <span className="text-[12px] text-[var(--ink-muted)] truncate">
-                              {rcp.title}
-                            </span>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-[12px] text-[var(--ink-muted)] truncate">
+                                {rcp.title}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label="复制方案提示词"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(rcp.prompt)
+                                  showToast('已复制提示词')
+                                }}
+                                className="w-7 h-7 rounded-full hover:bg-[var(--bg-recessed)] flex items-center justify-center text-[var(--ink-secondary)] shrink-0"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
                           <p className="text-[13px] leading-relaxed text-[var(--ink-primary)]">
                             {rcp.prompt}
                           </p>
                           <button
                             type="button"
-                            onClick={() => applyRecipeToImage(rcp.prompt, msg.refImages)}
-                            className="w-full h-11 rounded-[12px] bg-[var(--obsidian)] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 press-scale"
+                            onClick={() =>
+                              applyRecipeToImage(rcp.prompt, msg.refImages)
+                            }
+                            className="w-full h-10 rounded-[12px] bg-[var(--obsidian)] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 press-scale"
                           >
-                            <Sparkles className="w-4 h-4 text-[#FF8C75]" />
+                            <Sparkles className="w-4 h-4 text-[#E6C57B]" />
                             <span>一键带入画图</span>
                           </button>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {/* Live Shimmering Recipe Skeleton while LLM is writing <recipe> */}
+                  {generatingRecipeMessageId === msg.id && (
+                    <div className="rounded-[18px] shimmer-develop border border-[var(--border-subtle)] p-3.5 flex items-center justify-between gap-2 anim-card-in">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-[var(--ink-primary)] animate-pulse" />
+                        <span className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                          正在整理可直接出图的配方卡片…
+                        </span>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -560,39 +965,24 @@ export function CreatePage() {
         <button
           type="button"
           onClick={() => scrollToLatest(true)}
-          className="absolute bottom-[168px] right-4 z-20 h-10 px-3.5 rounded-full glass-surface border border-[var(--border-subtle)] shadow-[var(--shadow-float)] text-[12px] font-semibold text-[var(--ink-primary)] flex items-center gap-1 anim-pop-up press-scale"
+          className="absolute bottom-[164px] right-4 z-20 h-9 px-3 rounded-full glass-surface border border-[var(--border-subtle)] shadow-[var(--shadow-float)] text-[12px] font-semibold text-[var(--ink-primary)] flex items-center gap-1 anim-pop-up press-scale"
         >
           <ArrowDown className="w-3.5 h-3.5" />
           <span>回到底部</span>
         </button>
       )}
 
-      {/* Floating Two-Tier Composer Dock */}
+      {/* Compact Composer Dock */}
       <ComposerDock mode={mode} />
 
       <TabBar />
 
-      {/* Quick Lightbox for Single Photo */}
-      {lightboxUrl && (
-        <div
-          onClick={() => setLightboxUrl(null)}
-          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4 anim-scrim-in"
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxUrl(null)}
-            aria-label="关闭大图"
-            className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/15 text-white flex items-center justify-center"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            src={lightboxUrl}
-            alt="高清大图"
-            className="max-w-full max-h-[82dvh] rounded-[16px] object-contain anim-photo-reveal"
-          />
-        </div>
-      )}
+      <ImageLightbox
+        open={Boolean(lightboxUrl)}
+        images={lightboxUrl ? [lightboxUrl] : []}
+        alt="高清大图预览"
+        onClose={() => setLightboxUrl(null)}
+      />
     </div>
   )
 }

@@ -1,11 +1,42 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAppStore } from '../stores/useAppStore'
 import { SessionDrawer } from './SessionDrawer'
 import { PwaGuideSheet } from './PwaGuideSheet'
 import { PublishToSquareSheet } from './PublishToSquareSheet'
 
 export function MobileShell({ children }: { children: ReactNode }) {
-  const { toast, dismissToast } = useAppStore()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const {
+    toast,
+    dismissToast,
+    bootstrapApp,
+    resumePendingTasks,
+    authRedirectCounter,
+  } = useAppStore()
+  const lastRedirectRef = useRef(authRedirectCounter)
+
+  useEffect(() => {
+    void bootstrapApp()
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        resumePendingTasks()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [bootstrapApp, resumePendingTasks])
+
+  useEffect(() => {
+    if (authRedirectCounter > lastRedirectRef.current) {
+      lastRedirectRef.current = authRedirectCounter
+      if (location.pathname !== '/auth') {
+        navigate('/auth?mode=login')
+      }
+    }
+  }, [authRedirectCounter, location.pathname, navigate])
 
   return (
     <div className="app-viewport">
@@ -32,7 +63,7 @@ export function MobileShell({ children }: { children: ReactNode }) {
                 toast.onUndo?.()
                 dismissToast()
               }}
-              className="text-[13px] font-semibold text-[#FF8C75] shrink-0 active:opacity-80"
+              className="text-[13px] font-semibold text-[#E6C57B] shrink-0 active:opacity-80"
             >
               {toast.undoLabel}
             </button>

@@ -10,13 +10,15 @@ export function AuthPage() {
   const [params, setParams] = useSearchParams()
   const mode = params.get('mode') === 'register' ? 'register' : 'login'
 
-  const { login, register, showToast } = useAppStore()
+  const { login, register, sendVerifyCode, showToast } = useAppStore()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [verifyCode, setVerifyCode] = useState('')
   const [showPwd, setShowPwd] = useState(false)
-  const [agreed, setAgreed] = useState(false)
+  const [agreed, setAgreed] = useState(true)
   const [countdown, setCountdown] = useState(0)
+  const [sendingCode, setSendingCode] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [fieldError, setFieldError] = useState('')
   const [legalDoc, setLegalDoc] = useState<null | 'terms' | 'privacy'>(null)
 
@@ -31,23 +33,33 @@ export function AuthPage() {
     setParams({ mode: next }, { replace: true })
   }
 
-  const handleSendCode = () => {
+  const handleSendCode = async () => {
     if (!email.includes('@')) {
       setFieldError('请输入正确的邮箱地址')
       return
     }
+    if (sendingCode || countdown > 0) return
     setFieldError('')
-    setCountdown(60)
-    showToast('验证码已发送')
+    setSendingCode(true)
+    const res = await sendVerifyCode(email)
+    setSendingCode(false)
+    if (!res.ok) {
+      setFieldError(res.error || '验证码发送失败')
+      return
+    }
+    setCountdown(res.countdown || 60)
+    showToast('验证码已发送至邮箱', 'success')
   }
 
   const canSubmit =
+    !submitting &&
     email.trim().length > 0 &&
     password.length >= 6 &&
     (mode === 'login' || verifyCode.trim().length >= 4)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (submitting) return
     if (!email.includes('@')) {
       setFieldError('请输入有效的邮箱地址')
       return
@@ -65,12 +77,23 @@ export function AuthPage() {
       return
     }
     setFieldError('')
+    setSubmitting(true)
     if (mode === 'login') {
-      login(email)
+      const res = await login(email, password)
+      setSubmitting(false)
+      if (!res.ok) {
+        setFieldError(res.error || '登录失败，请检查账号或密码')
+        return
+      }
       showToast('欢迎回来', 'success')
     } else {
-      register(email)
-      showToast('注册成功', 'success')
+      const res = await register(email, password, verifyCode)
+      setSubmitting(false)
+      if (!res.ok) {
+        setFieldError(res.error || '注册失败')
+        return
+      }
+      showToast('注册成功，已自动绑定光匣密钥', 'success')
     }
     navigate('/', { replace: true })
   }

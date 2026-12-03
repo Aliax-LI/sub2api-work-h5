@@ -36,8 +36,10 @@ CREATE TABLE IF NOT EXISTS users (
     "watermarkFreeDownload": true
   }'::jsonb,
   bound_key_id BIGINT,
+  bound_api_key TEXT NOT NULL DEFAULT '',
   bound_group_id BIGINT,
   bound_group_name VARCHAR(120) NOT NULL DEFAULT '',
+  bound_group_allows_image BOOLEAN NOT NULL DEFAULT TRUE,
   last_login_at TIMESTAMPTZ,
   is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
   deleted_at TIMESTAMPTZ,
@@ -272,3 +274,28 @@ CREATE INDEX IF NOT EXISTS idx_favorites_user_active
 DROP TRIGGER IF EXISTS trg_favorites_updated_at ON favorites;
 CREATE TRIGGER trg_favorites_updated_at
   BEFORE UPDATE ON favorites FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+
+-- 10. 服务端登录会话表（托管 Sub2API access/refresh token，支持自动续期与逻辑删除登出）
+CREATE TABLE IF NOT EXISTS user_auth_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id),
+  token_hash VARCHAR(128) NOT NULL,
+  sub2_access_token TEXT NOT NULL,
+  sub2_refresh_token TEXT NOT NULL DEFAULT '',
+  sub2_expires_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL,
+  is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+  deleted_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_auth_sessions_token_hash
+  ON user_auth_sessions (token_hash) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_user_auth_sessions_user
+  ON user_auth_sessions (user_id, expires_at DESC) WHERE is_deleted = FALSE;
+
+DROP TRIGGER IF EXISTS trg_user_auth_sessions_updated_at ON user_auth_sessions;
+CREATE TRIGGER trg_user_auth_sessions_updated_at
+  BEFORE UPDATE ON user_auth_sessions FOR EACH ROW EXECUTE FUNCTION set_updated_at();
