@@ -79,21 +79,26 @@ function InspirationMasonryCard({
           </span>
           <button
             type="button"
-            onClick={onToggleLike}
-            className="min-h-9 min-w-11 px-1.5 flex items-center justify-end gap-1 text-[12px] text-[var(--ink-secondary)] shrink-0 tabular-nums"
-            aria-label="点赞"
+            onClick={(e) => {
+              e.stopPropagation()
+              onToggleLike()
+            }}
+            className="min-h-9 min-w-11 px-1.5 flex items-center justify-end gap-1 text-[12px] text-[var(--ink-secondary)] shrink-0 tabular-nums press-scale"
+            aria-label={item.liked ? '取消点赞收藏' : '点赞并收藏'}
           >
             <Heart
               size={14}
               className={item.liked ? 'fill-[#E11D48] text-[#E11D48]' : ''}
             />
-            {(item.liked || item.source === 'community') && (
-              <span
-                className={item.liked ? 'text-[var(--accent-ink)] font-medium' : ''}
-              >
-                {item.likesCount}
-              </span>
-            )}
+            <span
+              className={
+                item.liked
+                  ? 'text-[#E11D48] font-semibold'
+                  : 'text-[var(--ink-muted)]'
+              }
+            >
+              {item.likesCount}
+            </span>
           </button>
         </div>
       </div>

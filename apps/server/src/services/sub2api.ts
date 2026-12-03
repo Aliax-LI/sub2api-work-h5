@@ -620,6 +620,7 @@ export async function callSub2ImageGeneration(input: {
   ratio?: AspectRatioId | string
   quality?: string
   refImage?: { buffer: Buffer; mimeType: string }
+  refImages?: Array<{ buffer: Buffer; mimeType: string }>
   signal?: AbortSignal
 }): Promise<UpstreamGeneratedImage[]> {
   const count = Math.min(4, Math.max(1, Math.round(Number(input.n) || 1)))
@@ -628,20 +629,35 @@ export async function callSub2ImageGeneration(input: {
   const quality =
     input.quality && input.quality !== 'auto' ? input.quality : undefined
 
+  const resolvedRefs =
+    input.refImages && input.refImages.length > 0
+      ? input.refImages
+      : input.refImage
+        ? [input.refImage]
+        : []
+
   let res: Response
-  if (input.refImage) {
-    const ext =
-      input.refImage.mimeType === 'image/png'
-        ? 'png'
-        : input.refImage.mimeType === 'image/webp'
-          ? 'webp'
-          : 'jpg'
+  if (resolvedRefs.length > 0) {
     const buildForm = () => {
       const form = new FormData()
-      const blob = new Blob([new Uint8Array(input.refImage!.buffer)], {
-        type: input.refImage!.mimeType,
-      })
-      form.append('image', blob, `reference.${ext}`)
+      for (const [idx, ref] of resolvedRefs.entries()) {
+        const ext =
+          ref.mimeType === 'image/png'
+            ? 'png'
+            : ref.mimeType === 'image/webp'
+              ? 'webp'
+              : 'jpg'
+        const blob = new Blob([new Uint8Array(ref.buffer)], {
+          type: ref.mimeType,
+        })
+        form.append(
+          'image',
+          blob,
+          resolvedRefs.length === 1
+            ? `reference.${ext}`
+            : `reference-${idx + 1}.${ext}`,
+        )
+      }
       form.append('model', model)
       form.append('prompt', input.prompt)
       form.append('n', String(count))

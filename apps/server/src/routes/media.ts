@@ -52,9 +52,24 @@ const ALLOWED_DOWNLOAD_HOSTS = new Set([
   ...(CONFIG.s3PublicUrl ? [new URL(CONFIG.s3PublicUrl).hostname] : []),
 ])
 
+function alignFilenameWithMime(rawName: string, mime: string): string {
+  const cleanMime = mime.split(';')[0].trim().toLowerCase()
+  const ext =
+    cleanMime === 'image/png'
+      ? '.png'
+      : cleanMime === 'image/webp'
+        ? '.webp'
+        : cleanMime === 'image/gif'
+          ? '.gif'
+          : cleanMime === 'image/avif'
+            ? '.avif'
+            : '.jpg'
+  return rawName.replace(/\.[a-z0-9]+$/i, '') + ext
+}
+
 mediaRoutes.get('/files/download', optionalAuth, async (c) => {
   const targetUrl = (c.req.query('url') || '').trim()
-  const rawName = (c.req.query('filename') || `guangxia-${Date.now()}.jpg`)
+  const rawName = (c.req.query('filename') || `guangxia-${Date.now()}.png`)
     .replace(/[^a-zA-Z0-9._-]/g, '_')
     .slice(0, 80)
 
@@ -77,12 +92,17 @@ mediaRoutes.get('/files/download', optionalAuth, async (c) => {
           ? 'image/png'
           : ext === '.webp'
             ? 'image/webp'
-            : 'image/jpeg'
+            : ext === '.gif'
+              ? 'image/gif'
+              : ext === '.avif'
+                ? 'image/avif'
+                : 'image/jpeg'
+      const downloadName = alignFilenameWithMime(rawName, mime)
       return new Response(new Uint8Array(buf), {
         status: 200,
         headers: {
           'Content-Type': mime,
-          'Content-Disposition': `attachment; filename="${rawName}"`,
+          'Content-Disposition': `attachment; filename="${downloadName}"`,
           'Cache-Control': 'public, max-age=31536000, immutable',
         },
       })
@@ -114,11 +134,12 @@ mediaRoutes.get('/files/download', optionalAuth, async (c) => {
   }
 
   const contentType = upstream.headers.get('content-type') || 'image/jpeg'
+  const downloadName = alignFilenameWithMime(rawName, contentType)
   return new Response(upstream.body, {
     status: 200,
     headers: {
       'Content-Type': contentType,
-      'Content-Disposition': `attachment; filename="${rawName}"`,
+      'Content-Disposition': `attachment; filename="${downloadName}"`,
       'Cache-Control': 'public, max-age=86400',
     },
   })

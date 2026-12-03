@@ -4,6 +4,8 @@ import {
   Box,
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ImagePlus,
   Layers,
   Loader2,
@@ -12,6 +14,7 @@ import {
   Ratio,
   Sparkles,
   Square,
+  Trash2,
   X,
 } from 'lucide-react'
 import {
@@ -22,6 +25,43 @@ import {
   type SessionKind,
 } from '@guangxia/shared'
 import { useAppStore } from '../stores/useAppStore'
+import { ImageLightbox } from './ImageLightbox'
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string
+}
+interface SpeechRecognitionResultLike {
+  isFinal: boolean
+  0: SpeechRecognitionAlternativeLike
+}
+interface SpeechRecognitionEventLike {
+  resultIndex: number
+  results: ArrayLike<SpeechRecognitionResultLike>
+}
+interface SpeechRecognitionErrorEventLike {
+  error: string
+}
+interface SpeechRecognitionInstance {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null
+  onerror: ((e: SpeechRecognitionErrorEventLike) => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+  abort: () => void
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstance
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor
+    webkitSpeechRecognition?: SpeechRecognitionCtor
+  }
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null
+}
 
 interface ComposerDockProps {
   mode: SessionKind
@@ -133,6 +173,8 @@ export function ComposerDock({ mode }: ComposerDockProps) {
     uploadRefFiles,
     uploadingRef,
     removeRefImage,
+    moveRefImage,
+    clearRefImages,
     activeRecipe,
     setActiveRecipe,
     imageModel,
@@ -144,7 +186,8 @@ export function ComposerDock({ mode }: ComposerDockProps) {
     availableImageModels,
     availableChatModels,
     works,
-    inspirationItems,
+    ephemeralWorks,
+    recentTemplateRefs,
     user,
     assistantStreaming,
     photoPickerTrigger,
@@ -155,10 +198,26 @@ export function ComposerDock({ mode }: ComposerDockProps) {
   const [focused, setFocused] = useState(false)
   const [openPopover, setOpenPopover] = useState<ActivePopover>(null)
   const [voiceActive, setVoiceActive] = useState(false)
+  const [voiceLiveText, setVoiceLiveText] = useState('')
+  const [voiceSeconds, setVoiceSeconds] = useState(0)
+  const [draggingIdx, setDraggingIdx] = useState<number | null>(null)
+  const [previewIdx, setPreviewIdx] = useState<number | null>(null)
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const albumInputRef = useRef<HTMLInputElement | null>(null)
   const cameraInputRef = useRef<HTMLInputElement | null>(null)
+  const refStripRef = useRef<HTMLDivElement | null>(null)
+  const speechRecRef = useRef<SpeechRecognitionInstance | null>(null)
+  const voiceFinalTextRef = useRef('')
+  const voiceInterimTextRef = useRef('')
+  const voiceShouldContinueRef = useRef(false)
+  const dragStateRef = useRef<{
+    pointerId: number
+    activeIdx: number
+    startX: number
+    startY: number
+    moved: boolean
+  } | null>(null)
   const lastTriggerRef = useRef(photoPickerTrigger)
 
   useEffect(() => {
@@ -169,24 +228,48 @@ export function ComposerDock({ mode }: ComposerDockProps) {
   }, [photoPickerTrigger])
 
   const quickGallery = useMemo(() => {
-    const urls: Array<{ id: string; url: string; label: string }> = []
+    const urls: Array<{
+      id: string
+      url: string
+      label: string
+      isTemplate?: boolean
+    }> = []
     const seen = new Set<string>()
-    for (const w of works) {
-      if (w.thumbUrl && !seen.has(w.thumbUrl)) {
-        seen.add(w.thumbUrl)
-        urls.push({ id: w.id, url: w.thumbUrl, label: '我的作品' })
-      }
-      if (urls.length >= 3) break
+
+    if (activeRecipe?.coverUrl && !seen.has(activeRecipe.coverUrl)) {
+      seen.add(activeRecipe.coverUrl)
+      urls.push({
+        id: `active-${activeRecipe.id}`,
+        url: activeRecipe.coverUrl,
+        label: activeRecipe.title || '同款模板图',
+        isTemplate: true,
+      })
     }
-    for (const item of inspirationItems) {
-      if (item.coverUrl && !seen.has(item.coverUrl)) {
-        seen.add(item.coverUrl)
-        urls.push({ id: item.id, url: item.coverUrl, label: item.title })
+
+    for (const tpl of recentTemplateRefs) {
+      if (tpl.url && !seen.has(tpl.url)) {
+        seen.add(tpl.url)
+        urls.push({
+          id: `tpl-${tpl.id}`,
+          url: tpl.url,
+          label: tpl.label || '同款模板图',
+          isTemplate: true,
+        })
       }
-      if (urls.length >= 6) break
+      if (urls.length >= 4) break
     }
+
+    for (const w of [...works, ...ephemeralWorks]) {
+      const fullUrl = w.imageUrl || w.thumbUrl
+      if (fullUrl && !seen.has(fullUrl)) {
+        seen.add(fullUrl)
+        urls.push({ id: w.id, url: fullUrl, label: '我的作品' })
+      }
+      if (urls.length >= 8) break
+    }
+
     return urls
-  }, [works, inspirationItems])
+  }, [activeRecipe, recentTemplateRefs, works, ephemeralWorks])
 
   // Compact height when unfocused (<= 66px, ~3 lines); smooth expand up to 112px when editing
   useEffect(() => {
@@ -228,38 +311,193 @@ export function ComposerDock({ mode }: ComposerDockProps) {
     setOpenPopover((prev) => (prev === target ? null : target))
   }
 
-  const handleFiles = (files: FileList | null) => {
+  const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return
-    void uploadRefFiles(files)
-    setOpenPopover(null)
+    const nextTotal = Math.min(4, refImages.length + files.length)
+    await uploadRefFiles(files)
+    if (nextTotal <= 1) {
+      setOpenPopover(null)
+    }
   }
 
-  const handleFinishVoice = () => {
+  const releaseVoiceResources = () => {
+    voiceShouldContinueRef.current = false
+    if (speechRecRef.current) {
+      speechRecRef.current.onresult = null
+      speechRecRef.current.onerror = null
+      speechRecRef.current.onend = null
+      try {
+        speechRecRef.current.abort()
+      } catch {
+        // Ignore
+      }
+      speechRecRef.current = null
+    }
+  }
+
+  useEffect(() => {
+    return () => releaseVoiceResources()
+  }, [])
+
+  useEffect(() => {
+    if (!voiceActive) return
+    const timer = window.setInterval(() => {
+      setVoiceSeconds((s) => s + 1)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [voiceActive])
+
+  const appendRecognizedText = (recognized: string) => {
+    const clean = recognized.trim()
+    if (!clean) {
+      showToast('未检测到清晰的语音内容')
+      return
+    }
+    const base = draft.trim()
+    const sep = base && !/[，。！？、,.;:!\s]$/.test(base) ? '，' : ''
+    setDraft(base ? `${base}${sep}${clean}` : clean)
+    showToast('已填入语音识别内容', 'success')
+    window.setTimeout(() => textareaRef.current?.focus(), 40)
+  }
+
+  const handleStartVoice = () => {
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      showToast(
+        '局域网 HTTP 环境受浏览器安全限制无法调用麦克风，请用 HTTPS / localhost 或手机键盘自带语音',
+        'danger',
+      )
+      return
+    }
+
+    const SpeechCtor = getSpeechRecognitionCtor()
+    if (!SpeechCtor) {
+      showToast('当前浏览器不支持原生语音听写，请使用手机输入法自带语音输入')
+      return
+    }
+
+    releaseVoiceResources()
+    voiceFinalTextRef.current = ''
+    voiceInterimTextRef.current = ''
+    setVoiceLiveText('')
+    setVoiceSeconds(0)
+    setOpenPopover(null)
+
+    try {
+      const rec = new SpeechCtor()
+      rec.lang = 'zh-CN'
+      rec.continuous = true
+      rec.interimResults = true
+      voiceShouldContinueRef.current = true
+
+      rec.onresult = (e) => {
+        let interim = ''
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const seg = e.results[i]?.[0]?.transcript || ''
+          if (e.results[i]?.isFinal) {
+            voiceFinalTextRef.current += seg
+          } else {
+            interim += seg
+          }
+        }
+        voiceInterimTextRef.current = interim
+        setVoiceLiveText(`${voiceFinalTextRef.current}${interim}`.trim())
+      }
+
+      rec.onerror = (e) => {
+        if (e.error === 'aborted' || e.error === 'no-speech') return
+        releaseVoiceResources()
+        setVoiceActive(false)
+        if (e.error === 'not-allowed' || e.error === 'audio-capture') {
+          showToast('未获得麦克风权限，请在浏览器地址栏允许麦克风访问', 'danger')
+        } else {
+          showToast(
+            '当前浏览器语音服务不可用（WebView/国内网络限制），请使用输入法自带语音',
+            'danger',
+          )
+        }
+      }
+
+      rec.onend = () => {
+        if (voiceShouldContinueRef.current && speechRecRef.current === rec) {
+          try {
+            rec.start()
+          } catch {
+            // Ignore rapid restart race
+          }
+        }
+      }
+
+      speechRecRef.current = rec
+      rec.start()
+      setVoiceActive(true)
+    } catch {
+      releaseVoiceResources()
+      setVoiceActive(false)
+      showToast('当前浏览器不支持原生语音听写，请使用输入法自带语音输入')
+    }
+  }
+
+  const handleCancelVoice = () => {
+    releaseVoiceResources()
+    setVoiceLiveText('')
     setVoiceActive(false)
-    const sampleSpoken =
-      mode === 'image'
-        ? '午后咖啡馆窗边自然光人像，柯达 35mm 胶片柔和颗粒'
-        : '帮我设计两组街头雨夜电影感人像的出图描述'
-    setDraft(draft.trim() ? `${draft.trim()}，${sampleSpoken}` : sampleSpoken)
-    showToast('已填入语音描述', 'success')
+  }
+
+  const handleFinishVoice = async () => {
+    voiceShouldContinueRef.current = false
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.stop()
+      } catch {
+        // Ignore
+      }
+    }
+    await new Promise((r) => window.setTimeout(r, 120))
+    const combined = `${voiceFinalTextRef.current}${voiceInterimTextRef.current}`.trim()
+    releaseVoiceResources()
+    setVoiceLiveText('')
+    setVoiceActive(false)
+    appendRecognizedText(combined)
   }
 
   const handleQuickIntent = (intent: string) => {
-    const next = draft.trim()
-      ? `${draft.trim()}，${intent}`
-      : `${intent}处理，保留人物原有五官与细节`
-    setDraft(next)
-    textareaRef.current?.focus()
+    const keepClause = '保留人物原有五官与细节'
+    const current = draft.trim()
+
+    if (current.includes(intent)) {
+      const escaped = intent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      let cleaned = current
+        .replace(new RegExp(`${escaped}(?:处理)?`, 'g'), '')
+        .replace(/[，,、\s]*[，,、]+[，,、\s]*/g, '，')
+        .replace(/^[，,、\s]+|[，,、\s]+$/g, '')
+        .trim()
+      if (cleaned === keepClause) {
+        cleaned = ''
+      }
+      setDraft(cleaned)
+      return
+    }
+
+    if (!current) {
+      setDraft(`${intent}，${keepClause}`)
+      return
+    }
+
+    if (current.endsWith(`，${keepClause}`)) {
+      const prefix = current.slice(0, -`，${keepClause}`.length)
+      setDraft(`${prefix}，${intent}，${keepClause}`)
+      return
+    }
+
+    const sep = /[，。！？、,.;:!\s]$/.test(current) ? '' : '，'
+    setDraft(`${current}${sep}${intent}`)
   }
 
   const needsPhotoHint = Boolean(
     mode === 'image' && activeRecipe?.requiresImage && refImages.length === 0,
   )
   const showModifierChips = Boolean(
-    mode === 'image' &&
-      refImages.length > 0 &&
-      !activeRecipe &&
-      draft.trim().length < 36,
+    mode === 'image' && refImages.length > 0 && !activeRecipe,
   )
 
   return (
@@ -272,37 +510,242 @@ export function ComposerDock({ mode }: ComposerDockProps) {
         />
       )}
 
-      {/* 1. Photo Source Popover */}
+      {/* 1. Photo Source & Multi-Reference Manager Popover */}
       {openPopover === 'photo' && (
-        <div className="relative z-30 mb-2 rounded-[22px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-float)] p-3.5 anim-pop-up">
-          <div className="flex items-center justify-between mb-2.5">
-            <span className="text-[13px] font-semibold text-[var(--ink-primary)]">
-              {needsPhotoHint
-                ? '选择一张参考人像或原图制作同款'
-                : '上传参考图（最多 4 张）'}
-            </span>
-            <span className="text-[12px] text-[var(--ink-muted)] font-mono-num">
-              {refImages.length}/4
-            </span>
-          </div>
+        <div className="relative z-30 mb-2 rounded-[22px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-float)] p-3.5 space-y-3 anim-pop-up">
+          {refImages.length > 0 && (
+            <div className="pb-2.5 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                    已选参考图 ({refImages.length}/4)
+                  </span>
+                  {refImages.length > 1 && (
+                    <span className="text-[11px] text-[var(--ink-muted)] truncate">
+                      拖拽或点箭头调序
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => clearRefImages()}
+                  className="h-6 px-2 rounded-full text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--status-danger)] hover:bg-[var(--bg-recessed)] flex items-center gap-1 shrink-0 press-scale"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>清空</span>
+                </button>
+              </div>
 
-          <div className="grid grid-cols-2 gap-2 mb-3">
-            <button
-              type="button"
-              onClick={() => albumInputRef.current?.click()}
-              className="h-11 rounded-[14px] bg-[var(--obsidian)] text-white px-3 flex items-center justify-center gap-2 text-[13px] font-semibold press-scale"
-            >
-              <ImagePlus className="w-4 h-4" />
-              <span>从相册选择</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => cameraInputRef.current?.click()}
-              className="h-11 rounded-[14px] bg-[var(--bg-recessed)] hover:bg-[var(--bg-pressed)] px-3 flex items-center justify-center gap-2 text-[13px] font-semibold text-[var(--ink-primary)] press-scale"
-            >
-              <Camera className="w-4 h-4 text-[var(--ink-primary)]" />
-              <span>相机实拍</span>
-            </button>
+              <div
+                ref={refStripRef}
+                className="grid grid-cols-4 gap-2 select-none"
+              >
+                {refImages.map((url, idx) => {
+                  const isDragging = draggingIdx === idx
+                  return (
+                    <div
+                      key={`${url}-${idx}`}
+                      data-ref-slot={idx}
+                      onPointerDown={(e) => {
+                        if ((e.target as HTMLElement).closest('button')) return
+                        e.currentTarget.setPointerCapture(e.pointerId)
+                        dragStateRef.current = {
+                          pointerId: e.pointerId,
+                          activeIdx: idx,
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          moved: false,
+                        }
+                      }}
+                      onPointerMove={(e) => {
+                        const drag = dragStateRef.current
+                        if (!drag || drag.pointerId !== e.pointerId) return
+                        const dist = Math.hypot(
+                          e.clientX - drag.startX,
+                          e.clientY - drag.startY,
+                        )
+                        if (dist >= 7 && !drag.moved) {
+                          drag.moved = true
+                          setDraggingIdx(drag.activeIdx)
+                        }
+                        if (!drag.moved || !refStripRef.current) return
+
+                        const slots =
+                          refStripRef.current.querySelectorAll<HTMLElement>(
+                            '[data-ref-slot]',
+                          )
+                        for (const slotEl of slots) {
+                          const rect = slotEl.getBoundingClientRect()
+                          if (
+                            e.clientX >= rect.left &&
+                            e.clientX <= rect.right &&
+                            e.clientY >= rect.top - 24 &&
+                            e.clientY <= rect.bottom + 24
+                          ) {
+                            const targetIdx = Number(slotEl.dataset.refSlot)
+                            if (
+                              Number.isFinite(targetIdx) &&
+                              targetIdx !== drag.activeIdx
+                            ) {
+                              moveRefImage(drag.activeIdx, targetIdx)
+                              drag.activeIdx = targetIdx
+                              setDraggingIdx(targetIdx)
+                            }
+                            break
+                          }
+                        }
+                      }}
+                      onPointerUp={(e) => {
+                        const drag = dragStateRef.current
+                        if (!drag || drag.pointerId !== e.pointerId) return
+                        const wasTap = !drag.moved
+                        dragStateRef.current = null
+                        setDraggingIdx(null)
+                        if (wasTap) {
+                          setPreviewIdx(idx)
+                        }
+                      }}
+                      onPointerCancel={() => {
+                        dragStateRef.current = null
+                        setDraggingIdx(null)
+                      }}
+                      className={`relative aspect-[3/4] rounded-[12px] overflow-hidden border bg-[var(--bg-recessed)] touch-none transition-transform duration-150 ${
+                        isDragging
+                          ? 'scale-105 z-10 border-[var(--obsidian)] ring-2 ring-[rgba(18,18,18,0.2)] shadow-[var(--shadow-float)]'
+                          : idx === 0
+                            ? 'border-[var(--obsidian)]/40 cursor-grab'
+                            : 'border-[var(--border-subtle)] cursor-grab'
+                      }`}
+                    >
+                      <img
+                        src={url}
+                        alt={`参考图 ${idx + 1}`}
+                        draggable={false}
+                        className="w-full h-full object-cover object-top pointer-events-none"
+                      />
+
+                      {/* Order Badge */}
+                      <span
+                        className={`absolute top-1 left-1 px-1.5 h-[18px] rounded-full text-[10px] font-semibold font-mono-num flex items-center pointer-events-none ${
+                          idx === 0
+                            ? 'bg-[var(--obsidian)] text-white'
+                            : 'bg-black/55 backdrop-blur-xs text-white'
+                        }`}
+                      >
+                        {idx === 0 ? '主图' : `图${idx + 1}`}
+                      </span>
+
+                      {/* Delete Individual Image */}
+                      <button
+                        type="button"
+                        aria-label={`删除第 ${idx + 1} 张参考图`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          removeRefImage(idx)
+                        }}
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/68 hover:bg-black text-white flex items-center justify-center shadow-xs active:scale-90"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+
+                      {/* Left / Right Position Swap Controls */}
+                      {refImages.length > 1 && (
+                        <div className="absolute inset-x-0 bottom-0 px-1 py-1 bg-gradient-to-t from-black/72 via-black/35 to-transparent flex items-center justify-between">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            aria-label="前移一张"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              moveRefImage(idx, idx - 1)
+                            }}
+                            className={`w-5 h-5 rounded-full flex items-center justify-center text-white transition-opacity ${
+                              idx === 0
+                                ? 'opacity-25 cursor-default'
+                                : 'bg-white/20 hover:bg-white/35 active:scale-90'
+                            }`}
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === refImages.length - 1}
+                            aria-label="后移一张"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              moveRefImage(idx, idx + 1)
+                            }}
+                            className={`w-5 h-5 rounded-full flex items-center justify-center text-white transition-opacity ${
+                              idx === refImages.length - 1
+                                ? 'opacity-25 cursor-default'
+                                : 'bg-white/20 hover:bg-white/35 active:scale-90'
+                            }`}
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+
+                {refImages.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => albumInputRef.current?.click()}
+                    aria-label="继续添加参考图"
+                    className="aspect-[3/4] rounded-[12px] border border-dashed border-[var(--border-strong)] bg-[var(--bg-recessed)]/65 hover:bg-[var(--bg-recessed)] flex flex-col items-center justify-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] press-scale"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span className="text-[11px] font-medium">添加</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div>
+            {refImages.length === 0 && (
+              <div className="flex items-center justify-between mb-2.5">
+                <span className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                  {needsPhotoHint
+                    ? '选择一张参考人像或原图制作同款'
+                    : '上传参考图（最多 4 张）'}
+                </span>
+                <span className="text-[12px] text-[var(--ink-muted)] font-mono-num">
+                  {refImages.length}/4
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={refImages.length >= 4}
+                onClick={() => albumInputRef.current?.click()}
+                className={`h-10 rounded-[14px] px-3 flex items-center justify-center gap-2 text-[13px] font-semibold press-scale ${
+                  refImages.length >= 4
+                    ? 'bg-[var(--bg-recessed)] text-[var(--ink-muted)] cursor-not-allowed'
+                    : 'bg-[var(--obsidian)] text-white'
+                }`}
+              >
+                <ImagePlus className="w-4 h-4" />
+                <span>从相册选择</span>
+              </button>
+              <button
+                type="button"
+                disabled={refImages.length >= 4}
+                onClick={() => cameraInputRef.current?.click()}
+                className={`h-10 rounded-[14px] px-3 flex items-center justify-center gap-2 text-[13px] font-semibold press-scale ${
+                  refImages.length >= 4
+                    ? 'bg-[var(--bg-recessed)] text-[var(--ink-muted)] cursor-not-allowed'
+                    : 'bg-[var(--bg-recessed)] hover:bg-[var(--bg-pressed)] text-[var(--ink-primary)]'
+                }`}
+              >
+                <Camera className="w-4 h-4" />
+                <span>相机实拍</span>
+              </button>
+            </div>
           </div>
 
           {quickGallery.length > 0 && (
@@ -312,14 +755,26 @@ export function ComposerDock({ mode }: ComposerDockProps) {
               </p>
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
                 {quickGallery.map((item) => {
-                  const selected = refImages.includes(item.url)
+                  const selectedIdx = refImages.indexOf(item.url)
+                  const selected = selectedIdx !== -1
                   return (
                     <button
                       key={item.id}
                       type="button"
                       onClick={() => {
+                        if (selected) {
+                          removeRefImage(selectedIdx)
+                          return
+                        }
+                        if (refImages.length >= 4) {
+                          showToast('最多添加 4 张参考图')
+                          return
+                        }
+                        const nextTotal = refImages.length + 1
                         addRefImage(item.url)
-                        setOpenPopover(null)
+                        if (nextTotal <= 1) {
+                          setOpenPopover(null)
+                        }
                       }}
                       className={`relative shrink-0 w-14 h-14 rounded-[12px] overflow-hidden border transition-all press-scale ${
                         selected
@@ -332,9 +787,14 @@ export function ComposerDock({ mode }: ComposerDockProps) {
                         alt={item.label}
                         className="w-full h-full object-cover object-top"
                       />
+                      {item.isTemplate && (
+                        <span className="absolute bottom-0 inset-x-0 py-0.5 bg-black/58 text-[10px] leading-none font-medium text-white text-center pointer-events-none">
+                          同款
+                        </span>
+                      )}
                       {selected && (
-                        <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[var(--obsidian)] text-white flex items-center justify-center">
-                          <Check className="w-2.5 h-2.5" />
+                        <span className="absolute top-1 right-1 min-w-4 h-4 px-1 rounded-full bg-[var(--obsidian)] text-white text-[10px] font-bold font-mono-num flex items-center justify-center">
+                          {selectedIdx + 1}
                         </span>
                       )}
                     </button>
@@ -576,7 +1036,7 @@ export function ComposerDock({ mode }: ComposerDockProps) {
         {((activeRecipe && mode === 'image') || draft.length > 32) && (
           <div className="px-3.5 pt-2 flex items-center justify-between gap-2">
             {activeRecipe && mode === 'image' ? (
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--border-subtle)] min-w-0 max-w-[68%]">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--border-subtle)] min-w-0 max-w-[80%]">
                 <Sparkles className="w-3 h-3 text-[var(--ink-primary)] shrink-0" />
                 <span className="text-[12px] font-medium text-[var(--ink-primary)] truncate">
                   {activeRecipe.title}
@@ -596,16 +1056,7 @@ export function ComposerDock({ mode }: ComposerDockProps) {
               </span>
             )}
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              {needsPhotoHint && (
-                <button
-                  type="button"
-                  onClick={() => setOpenPopover('photo')}
-                  className="text-[12px] font-semibold text-[var(--ink-primary)] underline underline-offset-2"
-                >
-                  + 选参考图
-                </button>
-              )}
+            <div className="flex items-center shrink-0">
               {draft.length > 0 && (
                 <button
                   type="button"
@@ -640,13 +1091,13 @@ export function ComposerDock({ mode }: ComposerDockProps) {
                 {uploadingRef ? '上传' : '参考'}
               </span>
             </button>
-          ) : (
+          ) : refImages.length === 1 ? (
             <div className="shrink-0 flex items-center gap-1 pt-0.5">
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => togglePopover('photo')}
-                  aria-label="管理参考图"
+                  aria-label="展开管理参考图"
                   className="block w-[46px] h-[54px] rounded-[11px] -rotate-3 overflow-hidden border-2 border-white shadow-[var(--shadow-card)] bg-[var(--bg-recessed)] press-scale"
                 >
                   <img
@@ -655,11 +1106,6 @@ export function ComposerDock({ mode }: ComposerDockProps) {
                     className="w-full h-full object-cover object-top"
                   />
                 </button>
-                {refImages.length > 1 && (
-                  <span className="absolute -bottom-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--obsidian)] text-white text-[12px] leading-[18px] font-semibold font-mono-num text-center">
-                    {refImages.length}
-                  </span>
-                )}
                 <button
                   type="button"
                   onClick={() => removeRefImage(0)}
@@ -669,24 +1115,51 @@ export function ComposerDock({ mode }: ComposerDockProps) {
                   <X className="w-3 h-3" />
                 </button>
               </div>
-              {refImages.length < 4 && (
-                <button
-                  type="button"
-                  onClick={() => togglePopover('photo')}
-                  aria-label="继续添加参考图"
-                  className="w-6 h-[50px] rounded-[8px] border border-dashed border-[var(--border-strong)] bg-[var(--bg-recessed)]/60 flex items-center justify-center text-[var(--ink-secondary)] press-scale"
-                >
-                  <Plus className="w-3 h-3" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => togglePopover('photo')}
+                aria-label="继续添加参考图"
+                className="w-6 h-[50px] rounded-[8px] border border-dashed border-[var(--border-strong)] bg-[var(--bg-recessed)]/60 flex items-center justify-center text-[var(--ink-secondary)] press-scale"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
+          ) : (
+            <div className="shrink-0 flex items-center pt-0.5 pr-1">
+              <button
+                type="button"
+                onClick={() => togglePopover('photo')}
+                aria-label={`展开管理 ${refImages.length} 张参考图`}
+                className="relative w-[54px] h-[56px] flex items-center justify-center press-scale"
+              >
+                {/* Second image fanned behind */}
+                <span className="absolute right-0.5 top-0.5 w-[42px] h-[50px] rounded-[10px] rotate-6 overflow-hidden border-2 border-white shadow-[var(--shadow-card)] bg-[var(--bg-recessed)]">
+                  <img
+                    src={refImages[1]}
+                    alt=""
+                    className="w-full h-full object-cover object-top opacity-90"
+                  />
+                </span>
+                {/* Primary (#1) image on top */}
+                <span className="relative z-10 -ml-1.5 w-[44px] h-[52px] rounded-[11px] -rotate-3 overflow-hidden border-2 border-white shadow-[var(--shadow-card)] bg-[var(--bg-recessed)] block">
+                  <img
+                    src={refImages[0]}
+                    alt="参考图组"
+                    className="w-full h-full object-cover object-top"
+                  />
+                </span>
+                <span className="absolute -bottom-1 -right-1 z-20 px-1.5 h-[19px] rounded-full bg-[var(--obsidian)] text-white text-[11px] leading-[19px] font-semibold font-mono-num shadow-sm">
+                  {refImages.length}张
+                </span>
+              </button>
             </div>
           )}
 
           <div className="flex-1 min-w-0">
             {voiceActive ? (
               <div className="min-h-[48px] px-3 py-2 rounded-[14px] bg-[var(--accent-soft)] border border-[var(--border-strong)] flex items-center justify-between gap-2 anim-card-in">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="flex items-center gap-1 h-4" aria-hidden="true">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <div className="flex items-center gap-1 h-4 shrink-0" aria-hidden="true">
                     {[0, 120, 240, 160, 60].map((delay, i) => (
                       <span
                         key={i}
@@ -696,20 +1169,22 @@ export function ComposerDock({ mode }: ComposerDockProps) {
                     ))}
                   </div>
                   <span className="text-[13px] font-semibold text-[var(--ink-primary)] truncate">
-                    正在聆听描述…
+                    {voiceLiveText
+                      ? voiceLiveText
+                      : `正在聆听 (${voiceSeconds}s)…`}
                   </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setVoiceActive(false)}
+                    onClick={handleCancelVoice}
                     className="h-8 px-2 rounded-full text-[12px] font-medium text-[var(--ink-secondary)]"
                   >
                     取消
                   </button>
                   <button
                     type="button"
-                    onClick={handleFinishVoice}
+                    onClick={() => void handleFinishVoice()}
                     className="h-8 px-2.5 rounded-full bg-[var(--obsidian)] text-white text-[12px] font-semibold flex items-center gap-1 press-scale"
                   >
                     <Square className="w-2.5 h-2.5 fill-current" />
@@ -747,19 +1222,34 @@ export function ComposerDock({ mode }: ComposerDockProps) {
           </div>
         </div>
 
-        {/* Quick Img2Img Chips ONLY when photo attached and prompt is short */}
+        {/* Quick Img2Img Toggleable Chips when reference photo(s) attached */}
         {showModifierChips && (
           <div className="px-3.5 pb-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {IMG2IMG_INTENTS.map((intent) => (
-              <button
-                key={intent}
-                type="button"
-                onClick={() => handleQuickIntent(intent)}
-                className="h-7 px-2.5 rounded-full bg-[var(--bg-recessed)] hover:bg-[var(--bg-pressed)] text-[12px] font-medium text-[var(--ink-primary)] whitespace-nowrap shrink-0 press-scale"
-              >
-                + {intent}
-              </button>
-            ))}
+            {IMG2IMG_INTENTS.map((intent) => {
+              const selected = draft.includes(intent)
+              return (
+                <button
+                  key={intent}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => handleQuickIntent(intent)}
+                  className={`h-7 px-2.5 rounded-full text-[12px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors press-scale ${
+                    selected
+                      ? 'bg-[var(--obsidian)] text-white'
+                      : 'bg-[var(--bg-recessed)] hover:bg-[var(--bg-pressed)] text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {selected ? (
+                    <>
+                      <span>{intent}</span>
+                      <X className="w-3 h-3 opacity-80" />
+                    </>
+                  ) : (
+                    <span>+ {intent}</span>
+                  )}
+                </button>
+              )
+            })}
           </div>
         )}
 
@@ -848,10 +1338,13 @@ export function ComposerDock({ mode }: ComposerDockProps) {
             <button
               type="button"
               onClick={() => {
-                setOpenPopover(null)
-                setVoiceActive((v) => !v)
+                if (voiceActive) {
+                  void handleFinishVoice()
+                } else {
+                  handleStartVoice()
+                }
               }}
-              aria-label={voiceActive ? '关闭语音输入' : '语音描述'}
+              aria-label={voiceActive ? '结束并识别语音' : '语音描述'}
               className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors press-scale ${
                 voiceActive
                   ? 'bg-[var(--obsidian)] text-white'
@@ -906,10 +1399,19 @@ export function ComposerDock({ mode }: ComposerDockProps) {
         accept="image/*"
         capture="environment"
         onChange={(e) => {
-          handleFiles(e.target.files)
+          void handleFiles(e.target.files)
           e.target.value = ''
         }}
         className="hidden"
+      />
+
+      <ImageLightbox
+        open={previewIdx !== null && refImages.length > 0}
+        images={refImages}
+        initialIndex={previewIdx ?? 0}
+        alt="参考图预览"
+        onClose={() => setPreviewIdx(null)}
+        allowDownload={false}
       />
     </div>
   )

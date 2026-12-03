@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Bookmark,
-  Camera,
   Copy,
   Heart,
   Maximize2,
   Share2,
+  Sparkles,
   Trash2,
 } from 'lucide-react'
 import { useAppStore } from '../stores/useAppStore'
@@ -29,7 +29,6 @@ export function TemplateDetailPage() {
     toggleLikeItem,
     toggleFavoriteItem,
     useTemplateForCreation,
-    uploadRefFiles,
     unpublishCommunityPost,
     showToast,
   } = useAppStore()
@@ -38,7 +37,6 @@ export function TemplateDetailPage() {
   const [confirmUnpublish, setConfirmUnpublish] = useState(false)
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const item =
     inspirationItems.find((x) => x.id === id) ||
@@ -77,10 +75,7 @@ export function TemplateDetailPage() {
 
   const handleMakeSame = () => {
     useTemplateForCreation(item)
-    if (item.requiresImage) {
-      fileInputRef.current?.click()
-      return
-    }
+    showToast(`已载入同款「${item.title.slice(0, 10)}」`)
     navigate('/')
   }
 
@@ -88,21 +83,6 @@ export function TemplateDetailPage() {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-canvas)] relative">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(e) => {
-          const files = e.target.files
-          if (files && files.length > 0) {
-            void uploadRefFiles(files)
-          }
-          navigate('/')
-          e.target.value = ''
-        }}
-      />
-
       {/* 独立极简顶栏，不遮挡任何比例画幅 */}
       <header
         className="shrink-0 px-3.5 pb-2 glass-bar border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 z-10"
@@ -320,8 +300,8 @@ export function TemplateDetailPage() {
           onClick={handleMakeSame}
           className="flex-1 h-12 rounded-full bg-[var(--obsidian)] active:bg-[var(--obsidian-pressed)] text-white font-semibold text-[15px] shadow-[var(--shadow-card)] flex items-center justify-center gap-2 press-scale"
         >
-          <Camera size={17} />
-          <span>{item.requiresImage ? '选图做同款' : '做同款'}</span>
+          <Sparkles size={17} />
+          <span>做同款</span>
         </button>
       </footer>
 
@@ -330,7 +310,7 @@ export function TemplateDetailPage() {
         images={[item.coverUrl]}
         alt={item.title}
         onClose={() => setPreviewOpen(false)}
-        actionLabel={item.requiresImage ? '选图做同款' : '做同款'}
+        actionLabel="做同款"
         onAction={handleMakeSame}
       />
     </div>

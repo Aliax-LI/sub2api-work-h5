@@ -53,6 +53,7 @@
     height: 100%;
     margin: 0;
     padding: 0;
+    overflow: hidden;
     background-color: #ecece9;
     color: var(--ink-primary);
     font-family:
@@ -119,7 +120,8 @@
 }
 
 .app-viewport {
-  height: 100dvh;
+  height: var(--app-vvh, 100dvh);
+  transform: translate3d(0, var(--app-vv-top, 0px), 0);
   width: 100%;
   max-width: 430px;
   margin: 0 auto;
@@ -130,9 +132,14 @@
   flex-direction: column;
 }
 
+.app-viewport[data-keyboard-open="true"] .app-tabbar {
+  display: none !important;
+}
+
 @media (min-width: 481px) {
   .app-viewport {
     height: min(880px, calc(100dvh - 32px));
+    transform: none;
     margin-top: max(16px, calc((100dvh - 880px) / 2));
     border-radius: 32px;
     border: 1px solid rgba(18, 18, 18, 0.1);

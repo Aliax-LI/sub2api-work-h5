@@ -106,41 +106,14 @@ export async function saveDataUrlToIndexedDb(dataUrl: string): Promise<{
 }
 
 /**
- * Compresses/normalizes a user-selected reference image file on the client
- * (max edge 1536px, WebP/JPEG) and saves it into IndexedDB without uploading to server disk.
+ * Saves a user-selected reference image file directly as an original Blob
+ * into IndexedDB so previews and before/after comparisons retain lossless quality.
  */
 export async function compressAndSaveFileToIndexedDb(file: File): Promise<{
   key: string
   objectUrl: string
 }> {
-  try {
-    const bitmap = await createImageBitmap(file)
-    const maxEdge = 1536
-    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height))
-    const w = Math.max(1, Math.round(bitmap.width * scale))
-    const h = Math.max(1, Math.round(bitmap.height * scale))
-    const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
-    const ctx = canvas.getContext('2d')
-    if (!ctx) {
-      bitmap.close()
-      return saveBlobToIndexedDb(file)
-    }
-    ctx.drawImage(bitmap, 0, 0, w, h)
-    bitmap.close()
-
-    const blob = await new Promise<Blob>((resolve) => {
-      canvas.toBlob(
-        (b) => resolve(b || file),
-        'image/jpeg',
-        0.88,
-      )
-    })
-    return saveBlobToIndexedDb(blob)
-  } catch {
-    return saveBlobToIndexedDb(file)
-  }
+  return saveBlobToIndexedDb(file)
 }
 
 async function resolveIdbKeyToObjectUrl(urlOrKey: string | undefined): Promise<string> {
@@ -218,22 +191,41 @@ export async function triggerImageDownload(
 ): Promise<void> {
   if (isLocalBrowserUrl(imageUrl)) {
     const blob = await resolveUrlToBlob(imageUrl)
-    const ext = blob.type === 'image/webp' ? '.webp' : blob.type === 'image/png' ? '.png' : '.jpg'
+    const ext =
+      blob.type === 'image/png'
+        ? '.png'
+        : blob.type === 'image/webp'
+          ? '.webp'
+          : blob.type === 'image/gif'
+            ? '.gif'
+            : blob.type === 'image/avif'
+              ? '.avif'
+              : '.jpg'
     const finalName = filename.replace(/\.[a-z0-9]+$/i, '') + ext
-    try {
-      const canShare =
-        typeof navigator.share === 'function' &&
-        typeof navigator.canShare === 'function'
-      if (canShare) {
-        const file = new File([blob], finalName, { type: blob.type || 'image/jpeg' })
+    const isIosDevice =
+      typeof navigator !== 'undefined' &&
+      (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+
+    if (
+      isIosDevice &&
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function'
+    ) {
+      try {
+        const file = new File([blob], finalName, {
+          type: blob.type || 'image/png',
+        })
         if (navigator.canShare({ files: [file] })) {
           await navigator.share({ files: [file], title: '光匣成片' })
           return
         }
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return
+        // Fallback to object URL anchor download
       }
-    } catch {
-      // Fallback to object URL anchor download
     }
+
     const tempUrl = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = tempUrl
@@ -246,7 +238,6 @@ export async function triggerImageDownload(
   const downloadUrl = serverDownloadBuilder(imageUrl, filename)
   const link = document.createElement('a')
   link.href = downloadUrl
-  link.download = filename
   link.click()
 }
 

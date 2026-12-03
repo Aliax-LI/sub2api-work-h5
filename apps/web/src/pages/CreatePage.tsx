@@ -14,7 +14,6 @@ import {
   RotateCcw,
   Share2,
   Sparkles,
-  SquarePen,
   X,
 } from 'lucide-react'
 import type {
@@ -257,16 +256,13 @@ export function CreatePage() {
     sessions,
     activeSessionId,
     switchMode,
-    createSession,
     setDrawerOpen,
     setDraft,
     addRefImage,
-    refImages,
     setImageParams,
     setActiveRecipe,
     sendPrompt,
     cancelGenerationTask,
-    triggerPhotoPicker,
     useTemplateForCreation,
     applyRecipeToImage,
     retryOutput,
@@ -395,11 +391,7 @@ export function CreatePage() {
 
   const handleApplyFeaturedTemplate = (item: InspirationItem) => {
     useTemplateForCreation(item)
-    if (item.requiresImage && refImages.length === 0) {
-      triggerPhotoPicker()
-    } else {
-      showToast(`已载入同款「${item.title.slice(0, 10)}」`)
-    }
+    showToast(`已载入同款「${item.title.slice(0, 10)}」`)
   }
 
   const handleDownloadImage = (imageUrl: string, id: string) => {
@@ -439,15 +431,17 @@ export function CreatePage() {
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-canvas)] relative">
       {/* Floating Translucent Glass Header */}
-      <header className="shrink-0 z-20 glass-bar border-b border-[var(--border-subtle)] px-3 h-13 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          aria-label="历史会话"
-          className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ink-primary)] hover:bg-[var(--bg-recessed)] press-scale"
-        >
-          <History className="w-5 h-5" />
-        </button>
+      <header className="shrink-0 z-20 glass-bar border-b border-[var(--border-subtle)] px-3 h-13 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+        <div className="flex items-center justify-start">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="历史会话"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ink-primary)] hover:bg-[var(--bg-recessed)] press-scale"
+          >
+            <History className="w-5 h-5" />
+          </button>
+        </div>
 
         <SegmentedControl
           ariaLabel="创作模式切换"
@@ -460,7 +454,7 @@ export function CreatePage() {
           ]}
         />
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center justify-end">
           {loggedIn && (
             <button
               type="button"
@@ -472,14 +466,6 @@ export function CreatePage() {
               <span>{Math.round(account.creditsBalance)}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => createSession(mode)}
-            aria-label="新建会话"
-            className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ink-primary)] hover:bg-[var(--bg-recessed)] press-scale"
-          >
-            <SquarePen className="w-5 h-5" />
-          </button>
         </div>
       </header>
 

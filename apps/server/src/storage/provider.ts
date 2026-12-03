@@ -130,20 +130,40 @@ export interface PersistedImageAsset {
  * asset and a fast 640px WebP thumbnail, and computes aspectRatio (width / height
  * matching templates_all.json or height/width? Wait: let's check aspect_ratio convention!).
  */
+/**
+ * Preserves the exact original image bytes returned by upstream (e.g. lossless PNG)
+ * without resizing or lossy WebP re-encoding, while extracting dimensions for aspect ratio.
+ */
 export async function encodeBufferToInMemoryWebpDataUrl(
   rawBuffer: Buffer,
-): Promise<{ dataUrl: string; aspectRatio: number }> {
-  const { data, info } = await sharp(rawBuffer)
-    .rotate()
-    .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: 90 })
-    .toBuffer({ resolveWithObject: true })
-  const w = info.width || 1024
-  const h = info.height || 1280
+  hintMimeType?: string,
+): Promise<{ dataUrl: string; aspectRatio: number; mimeType: string }> {
+  const meta = await sharp(rawBuffer).metadata().catch(() => null)
+  const swapped = Boolean(meta?.orientation && meta.orientation >= 5)
+  const rawW = meta?.width || 1024
+  const rawH = meta?.height || 1280
+  const w = swapped ? rawH : rawW
+  const h = swapped ? rawW : rawH
   const aspectRatio = Math.round((w / Math.max(1, h)) * 1000) / 1000
+
+  const fmt = meta?.format?.toLowerCase()
+  const mimeType =
+    fmt === 'png'
+      ? 'image/png'
+      : fmt === 'webp'
+        ? 'image/webp'
+        : fmt === 'gif'
+          ? 'image/gif'
+          : fmt === 'avif'
+            ? 'image/avif'
+            : fmt === 'jpeg' || fmt === 'jpg'
+              ? 'image/jpeg'
+              : hintMimeType || 'image/png'
+
   return {
-    dataUrl: `data:image/webp;base64,${data.toString('base64')}`,
+    dataUrl: `data:${mimeType};base64,${rawBuffer.toString('base64')}`,
     aspectRatio,
+    mimeType,
   }
 }
 
@@ -177,39 +197,36 @@ export async function persistImageAsset(
     }
   }
 
-  const img = sharp(rawBuffer).rotate()
-  const meta = await img.metadata()
-  const fmt = meta.format === 'png' ? 'png' : meta.format === 'webp' ? 'webp' : 'jpeg'
+  const meta = await sharp(rawBuffer).metadata()
+  const rawFmt = String(meta.format || '').toLowerCase()
+  const fmt =
+    rawFmt === 'png'
+      ? 'png'
+      : rawFmt === 'webp'
+        ? 'webp'
+        : rawFmt === 'gif'
+          ? 'gif'
+          : rawFmt === 'avif'
+            ? 'avif'
+            : 'jpeg'
   const ext = fmt === 'jpeg' ? 'jpg' : fmt
   const contentType = `image/${fmt}`
 
-  const fullBuf =
-    folder === 'refs'
-      ? await img
-          .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true })
-          .jpeg({ quality: 90 })
-          .toBuffer()
-      : folder === 'community'
-        ? await img
-            .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true })
-            .webp({ quality: 90 })
-            .toBuffer()
-        : rawBuffer
-
-  const finalMeta = await sharp(fullBuf).metadata()
-  const width = finalMeta.width || meta.width || 1024
-  const height = finalMeta.height || meta.height || 1280
+  const fullBuf = rawBuffer
+  const swapped = Boolean(meta.orientation && meta.orientation >= 5)
+  const width = (swapped ? meta.height : meta.width) || 1024
+  const height = (swapped ? meta.width : meta.height) || 1280
   const rawRatio = width / Math.max(1, height)
   const aspectRatio = Math.round(Math.min(1.8, Math.max(0.55, rawRatio)) * 100) / 100
 
-  const thumbBuf = await sharp(fullBuf)
+  const thumbBuf = await sharp(rawBuffer)
+    .rotate()
     .resize(640, 960, { fit: 'inside', withoutEnlargement: true })
     .webp({ quality: 82 })
     .toBuffer()
 
-  const finalExt = folder === 'refs' ? 'jpg' : folder === 'community' ? 'webp' : ext
-  const finalType =
-    folder === 'refs' ? 'image/jpeg' : folder === 'community' ? 'image/webp' : contentType
+  const finalExt = ext
+  const finalType = contentType
 
   const [fullSaved, thumbSaved] = await Promise.all([
     storage.putObject({

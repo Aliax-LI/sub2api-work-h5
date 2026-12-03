@@ -129,10 +129,12 @@ async function runEphemeralGeneration(params: {
   try {
     updateProgress(18, '解析构图与主体…')
 
-    let refBufferObj: { buffer: Buffer; mimeType: string } | undefined
-    if (params.refImages.length > 0) {
-      refBufferObj = await resolveImageSourceToBuffer(params.refImages[0])
-    }
+    const refBufferObjs =
+      params.refImages.length > 0
+        ? await Promise.all(
+            params.refImages.map((src) => resolveImageSourceToBuffer(src)),
+          )
+        : []
 
     const stages: Array<{ pct: number; label: string }> = [
       { pct: 32, label: '铺陈场景与空间层次…' },
@@ -159,7 +161,7 @@ async function runEphemeralGeneration(params: {
       n: params.retryTargetOutputId ? 1 : params.count,
       ratio: params.ratio,
       quality: params.quality,
-      refImage: refBufferObj,
+      refImages: refBufferObjs,
       signal: task.controller.signal,
     })
 
@@ -172,6 +174,7 @@ async function runEphemeralGeneration(params: {
     const encodedItems = await Promise.all(
       upstreamItems.map(async (item) => {
         let rawBuf: Buffer
+        let hintMimeType: string | undefined
         if (item.b64) {
           rawBuf = Buffer.from(item.b64, 'base64')
         } else if (item.imageUrl) {
@@ -185,11 +188,15 @@ async function runEphemeralGeneration(params: {
           if (!r.ok) {
             throw new Error(`拉取生成结果图失败 (HTTP ${r.status})`)
           }
+          hintMimeType = r.headers
+            .get('content-type')
+            ?.split(';')[0]
+            .trim()
           rawBuf = Buffer.from(await r.arrayBuffer())
         } else {
           throw new Error('生成结果缺少图片内容')
         }
-        return encodeBufferToInMemoryWebpDataUrl(rawBuf)
+        return encodeBufferToInMemoryWebpDataUrl(rawBuf, hintMimeType)
       }),
     )
 

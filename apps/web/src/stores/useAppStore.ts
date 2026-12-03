@@ -158,6 +158,7 @@ interface AppState {
   assistantStreaming: boolean
   generatingRecipeMessageId: string | null
   photoPickerTrigger: number
+  recentTemplateRefs: Array<{ id: string; url: string; label: string }>
 
   inspirationItems: InspirationItem[]
   inspirationLoading: boolean
@@ -221,6 +222,8 @@ interface AppState {
   addRefImage: (url: string) => void
   uploadRefFiles: (files: FileList | File[]) => Promise<void>
   removeRefImage: (idx: number) => void
+  moveRefImage: (fromIdx: number, toIdx: number) => void
+  clearRefImages: () => void
   setActiveRecipe: (recipe: ActiveRecipe | null) => void
   expandActiveRecipeToDraft: () => void
   setImageParams: (
@@ -503,6 +506,7 @@ export const useAppStore = create<AppState>()(
         assistantStreaming: false,
         generatingRecipeMessageId: null,
         photoPickerTrigger: 0,
+        recentTemplateRefs: [],
 
         inspirationItems: [],
         inspirationLoading: true,
@@ -926,10 +930,13 @@ export const useAppStore = create<AppState>()(
           set((s) => ({ photoPickerTrigger: s.photoPickerTrigger + 1 })),
 
         addRefImage: (url) =>
-          set((s) => ({
-            refImages:
-              s.refImages.length >= 4 ? s.refImages : [...s.refImages, url],
-          })),
+          set((s) => {
+            if (s.refImages.includes(url)) return s
+            return {
+              refImages:
+                s.refImages.length >= 4 ? s.refImages : [...s.refImages, url],
+            }
+          }),
 
         uploadRefFiles: async (files) => {
           const list = Array.from(files).slice(0, 4 - get().refImages.length)
@@ -956,6 +963,25 @@ export const useAppStore = create<AppState>()(
           set((s) => ({
             refImages: s.refImages.filter((_, i) => i !== idx),
           })),
+
+        moveRefImage: (fromIdx, toIdx) =>
+          set((s) => {
+            if (
+              fromIdx === toIdx ||
+              fromIdx < 0 ||
+              toIdx < 0 ||
+              fromIdx >= s.refImages.length ||
+              toIdx >= s.refImages.length
+            ) {
+              return s
+            }
+            const next = [...s.refImages]
+            const [moved] = next.splice(fromIdx, 1)
+            next.splice(toIdx, 0, moved)
+            return { refImages: next }
+          }),
+
+        clearRefImages: () => set({ refImages: [] }),
 
         setActiveRecipe: (recipe) => set({ activeRecipe: recipe }),
 
@@ -1546,18 +1572,28 @@ export const useAppStore = create<AppState>()(
             : '3:4'
 
           const fullPrompt = (item.prompt || item.title).trim()
-          set({
-            activeSessionId: targetId,
-            draft: fullPrompt,
-            imageDraft: fullPrompt,
-            ratio: inferredRatio,
-            activeRecipe: {
-              id: item.id,
-              title: item.title,
-              coverUrl: item.coverUrl,
-              prompt: fullPrompt,
-              requiresImage: item.requiresImage,
-            },
+          set((s) => {
+            const nextRecent = item.coverUrl
+              ? [
+                  { id: item.id, url: item.coverUrl, label: item.title },
+                  ...s.recentTemplateRefs.filter((r) => r.url !== item.coverUrl),
+                ].slice(0, 6)
+              : s.recentTemplateRefs
+
+            return {
+              activeSessionId: targetId,
+              draft: fullPrompt,
+              imageDraft: fullPrompt,
+              ratio: inferredRatio,
+              recentTemplateRefs: nextRecent,
+              activeRecipe: {
+                id: item.id,
+                title: item.title,
+                coverUrl: item.coverUrl,
+                prompt: fullPrompt,
+                requiresImage: item.requiresImage,
+              },
+            }
           })
         },
 
@@ -1677,67 +1713,149 @@ export const useAppStore = create<AppState>()(
         },
 
         toggleLikeItem: async (id) => {
-          if (!get().requireLogin('请先登录后点赞作品')) return
-          set((s) => ({
-            inspirationItems: s.inspirationItems.map((it) =>
+          if (!get().requireLogin('请先登录后点赞收藏')) return
+          const prevInspiration = get().inspirationItems
+          const prevFavorites = get().favoritedItemsList
+          const prevMyPub = get().myPublishedPosts
+          const targetItem =
+            prevInspiration.find((i) => i.id === id) ||
+            prevFavorites.find((i) => i.id === id) ||
+            prevMyPub.find((i) => i.id === id)
+
+          const wasActive = Boolean(targetItem?.liked || targetItem?.favorited)
+          const nextActive = !wasActive
+          const optimisticCount = Math.max(
+            0,
+            (targetItem?.likesCount ?? 0) + (nextActive ? 1 : -1),
+          )
+
+          const applyPatch = (
+            active: boolean,
+            count: number,
+            s: AppState,
+          ): Partial<AppState> => {
+            const patchItem = (it: InspirationItem): InspirationItem =>
               it.id === id
                 ? {
                     ...it,
-                    liked: !it.liked,
-                    likesCount: Math.max(
-                      0,
-                      it.likesCount + (it.liked ? -1 : 1),
-                    ),
+                    liked: active,
+                    favorited: active,
+                    likesCount: count,
                   }
-                : it,
-            ),
-          }))
-          try {
-            const res = await toggleLikeApi(id)
-            set((s) => ({
-              inspirationItems: s.inspirationItems.map((it) =>
-                it.id === id
-                  ? { ...it, liked: res.liked, likesCount: res.likesCount }
-                  : it,
-              ),
-            }))
-          } catch {
-            // Keep optimistic UI
-          }
-        },
-
-        toggleFavoriteItem: async (id) => {
-          if (!get().requireLogin('请先登录后收藏灵感')) return
-          const targetItem =
-            get().inspirationItems.find((i) => i.id === id) ||
-            get().favoritedItemsList.find((i) => i.id === id)
-
-          set((s) => {
-            const nextFavorited = !targetItem?.favorited
-            const nextFavList = nextFavorited
-              ? targetItem
+                : it
+            const baseItem =
+              s.inspirationItems.find((i) => i.id === id) ||
+              s.favoritedItemsList.find((i) => i.id === id) ||
+              s.myPublishedPosts.find((i) => i.id === id) ||
+              targetItem
+            const nextFavList = active
+              ? baseItem
                 ? [
-                    { ...targetItem, favorited: true },
+                    {
+                      ...baseItem,
+                      liked: true,
+                      favorited: true,
+                      likesCount: count,
+                    },
                     ...s.favoritedItemsList.filter((f) => f.id !== id),
                   ]
                 : s.favoritedItemsList
               : s.favoritedItemsList.filter((f) => f.id !== id)
 
             return {
-              inspirationItems: s.inspirationItems.map((it) =>
-                it.id === id ? { ...it, favorited: nextFavorited } : it,
-              ),
+              inspirationItems: s.inspirationItems.map(patchItem),
+              myPublishedPosts: s.myPublishedPosts.map(patchItem),
               favoritedItemsList: nextFavList,
             }
-          })
+          }
+
+          set((s) => applyPatch(nextActive, optimisticCount, s))
+
+          try {
+            const res = await toggleLikeApi(id)
+            set((s) => applyPatch(res.liked, res.likesCount, s))
+          } catch (err) {
+            set({
+              inspirationItems: prevInspiration,
+              favoritedItemsList: prevFavorites,
+              myPublishedPosts: prevMyPub,
+            })
+            get().showToast((err as Error).message || '操作失败', 'danger')
+          }
+        },
+
+        toggleFavoriteItem: async (id) => {
+          if (!get().requireLogin('请先登录后收藏灵感')) return
+          const prevInspiration = get().inspirationItems
+          const prevFavorites = get().favoritedItemsList
+          const prevMyPub = get().myPublishedPosts
+          const targetItem =
+            prevInspiration.find((i) => i.id === id) ||
+            prevFavorites.find((i) => i.id === id) ||
+            prevMyPub.find((i) => i.id === id)
+
+          const wasActive = Boolean(targetItem?.favorited || targetItem?.liked)
+          const nextActive = !wasActive
+          const optimisticCount = Math.max(
+            0,
+            (targetItem?.likesCount ?? 0) + (nextActive ? 1 : -1),
+          )
+
+          const applyPatch = (
+            active: boolean,
+            count: number,
+            s: AppState,
+          ): Partial<AppState> => {
+            const patchItem = (it: InspirationItem): InspirationItem =>
+              it.id === id
+                ? {
+                    ...it,
+                    liked: active,
+                    favorited: active,
+                    likesCount: count,
+                  }
+                : it
+            const baseItem =
+              s.inspirationItems.find((i) => i.id === id) ||
+              s.favoritedItemsList.find((i) => i.id === id) ||
+              s.myPublishedPosts.find((i) => i.id === id) ||
+              targetItem
+            const nextFavList = active
+              ? baseItem
+                ? [
+                    {
+                      ...baseItem,
+                      liked: true,
+                      favorited: true,
+                      likesCount: count,
+                    },
+                    ...s.favoritedItemsList.filter((f) => f.id !== id),
+                  ]
+                : s.favoritedItemsList
+              : s.favoritedItemsList.filter((f) => f.id !== id)
+
+            return {
+              inspirationItems: s.inspirationItems.map(patchItem),
+              myPublishedPosts: s.myPublishedPosts.map(patchItem),
+              favoritedItemsList: nextFavList,
+            }
+          }
+
+          set((s) => applyPatch(nextActive, optimisticCount, s))
 
           try {
             const res = await toggleFavoriteApi(id)
+            set((s) => applyPatch(res.favorited, res.likesCount, s))
             get().showToast(
-              res.favorited ? '已加入收藏' : '已取消收藏',
+              res.favorited ? '已加入我的收藏' : '已取消收藏',
               'default',
             )
           } catch (err) {
+            set({
+              inspirationItems: prevInspiration,
+              favoritedItemsList: prevFavorites,
+              myPublishedPosts: prevMyPub,
+            })
             get().showToast((err as Error).message || '操作失败', 'danger')
           }
         },
@@ -2005,6 +2123,7 @@ export const useAppStore = create<AppState>()(
         count: state.count,
         quality: state.quality,
         pendingTasks: state.pendingTasks,
+        recentTemplateRefs: state.recentTemplateRefs,
       }),
     },
   ),

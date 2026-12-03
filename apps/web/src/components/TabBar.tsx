@@ -14,7 +14,7 @@ export function TabBar() {
   return (
     <nav
       aria-label="主导航"
-      className="shrink-0 glass-bar border-t border-[var(--border-subtle)]"
+      className="app-tabbar shrink-0 glass-bar border-t border-[var(--border-subtle)]"
       style={{ paddingBottom: 'max(6px, var(--safe-bottom))' }}
     >
       <div className="grid grid-cols-3 h-[56px]">

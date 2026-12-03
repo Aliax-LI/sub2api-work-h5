@@ -71,7 +71,11 @@ app.get(`${CONFIG.storagePublicPrefix}/*`, async (c) => {
         ? 'image/webp'
         : ext === '.png'
           ? 'image/png'
-          : 'image/jpeg'
+          : ext === '.gif'
+            ? 'image/gif'
+            : ext === '.avif'
+              ? 'image/avif'
+              : 'image/jpeg'
     return new Response(new Uint8Array(buf), {
       status: 200,
       headers: {

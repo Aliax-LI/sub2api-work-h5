@@ -148,14 +148,16 @@ async function loadUserInteractionSets(userId?: string): Promise<{
   ])
 
   for (const f of favRes.rows) {
-    favoritedSet.add(
+    const cid =
       f.target_type === 'template' && !f.target_id.startsWith('tpl-')
         ? `tpl-${f.target_id}`
-        : f.target_id,
-    )
+        : f.target_id
+    favoritedSet.add(cid)
+    likedSet.add(cid)
   }
   for (const l of likeRes.rows) {
     likedSet.add(l.post_id)
+    favoritedSet.add(l.post_id)
   }
   return { favoritedSet, likedSet }
 }
@@ -304,36 +306,106 @@ inspirationRoutes.get('/inspiration/:id', optionalAuth, async (c) => {
   return c.json({ error: '无效的作品编号' }, 400)
 })
 
-// 3. Toggle Like
-inspirationRoutes.post('/inspiration/:id/like', requireAuth, async (c) => {
-  const userRow = c.get('userRow')!
-  const rawId = c.req.param('id') || ''
+// 3. Unified Toggle Like & Favorite (syncs likes_count + Mijn Favorites)
+async function toggleUserInspirationStar(
+  userId: string,
+  rawId: string,
+): Promise<
+  | { ok: true; liked: boolean; favorited: boolean; likesCount: number }
+  | { ok: false; error: string }
+> {
   const db = await getDb()
 
   if (rawId.startsWith('tpl-') || /^\d+$/.test(rawId)) {
     const numId = Number(rawId.replace(/^tpl-/, ''))
-    const upd = await db.query<{ likes_count: number }>(
-      `UPDATE templates SET likes_count = likes_count + 1 WHERE id = $1 RETURNING likes_count`,
-      [numId],
+    if (!Number.isFinite(numId) || numId <= 0) {
+      return { ok: false, error: '无效的模板编号' }
+    }
+    const canonicalId = `tpl-${numId}`
+
+    const existing = await db.query<{ is_deleted: boolean }>(
+      `SELECT is_deleted FROM favorites
+       WHERE user_id = $1 AND target_type = 'template' AND target_id = $2
+       LIMIT 1`,
+      [userId, canonicalId],
     )
-    return c.json({ liked: true, likesCount: upd.rows[0]?.likes_count ?? 1 })
+    const wasActive = existing.rows[0] ? !existing.rows[0].is_deleted : false
+    const nextActive = !wasActive
+    const nextDeleted = !nextActive
+
+    await db.query(
+      `INSERT INTO favorites (user_id, target_type, target_id, is_deleted, deleted_at)
+       VALUES ($1, 'template', $2, $3, CASE WHEN $3 THEN NOW() ELSE NULL END)
+       ON CONFLICT (user_id, target_type, target_id)
+       DO UPDATE SET
+         is_deleted = $3,
+         deleted_at = CASE WHEN $3 THEN NOW() ELSE NULL END`,
+      [userId, canonicalId, nextDeleted],
+    )
+
+    const delta = nextActive ? 1 : -1
+    const upd = await db.query<{ likes_count: number }>(
+      `UPDATE templates
+       SET likes_count = GREATEST(0, likes_count + $2)
+       WHERE id = $1
+       RETURNING likes_count`,
+      [numId, delta],
+    )
+
+    return {
+      ok: true,
+      liked: nextActive,
+      favorited: nextActive,
+      likesCount: upd.rows[0]?.likes_count ?? 0,
+    }
   }
 
   if (!UUID_RE.test(rawId)) {
-    return c.json({ error: '无效的作品编号' }, 400)
+    return { ok: false, error: '无效的作品编号' }
   }
 
-  const toggleRes = await db.query<{ is_deleted: boolean }>(
-    `INSERT INTO post_likes (user_id, post_id, is_deleted)
-     VALUES ($1, $2, FALSE)
-     ON CONFLICT (user_id, post_id)
-     DO UPDATE SET
-       is_deleted = NOT post_likes.is_deleted,
-       deleted_at = CASE WHEN NOT post_likes.is_deleted THEN NOW() ELSE NULL END
-     RETURNING is_deleted`,
-    [userRow.id, rawId],
+  const [existingFav, existingLike] = await Promise.all([
+    db.query<{ is_deleted: boolean }>(
+      `SELECT is_deleted FROM favorites
+       WHERE user_id = $1 AND target_type = 'post' AND target_id = $2
+       LIMIT 1`,
+      [userId, rawId],
+    ),
+    db.query<{ is_deleted: boolean }>(
+      `SELECT is_deleted FROM post_likes
+       WHERE user_id = $1 AND post_id = $2
+       LIMIT 1`,
+      [userId, rawId],
+    ),
+  ])
+
+  const wasActive = Boolean(
+    (existingFav.rows[0] && !existingFav.rows[0].is_deleted) ||
+      (existingLike.rows[0] && !existingLike.rows[0].is_deleted),
   )
-  const liked = !toggleRes.rows[0].is_deleted
+  const nextActive = !wasActive
+  const nextDeleted = !nextActive
+
+  await Promise.all([
+    db.query(
+      `INSERT INTO post_likes (user_id, post_id, is_deleted, deleted_at)
+       VALUES ($1, $2, $3, CASE WHEN $3 THEN NOW() ELSE NULL END)
+       ON CONFLICT (user_id, post_id)
+       DO UPDATE SET
+         is_deleted = $3,
+         deleted_at = CASE WHEN $3 THEN NOW() ELSE NULL END`,
+      [userId, rawId, nextDeleted],
+    ),
+    db.query(
+      `INSERT INTO favorites (user_id, target_type, target_id, is_deleted, deleted_at)
+       VALUES ($1, 'post', $2, $3, CASE WHEN $3 THEN NOW() ELSE NULL END)
+       ON CONFLICT (user_id, target_type, target_id)
+       DO UPDATE SET
+         is_deleted = $3,
+         deleted_at = CASE WHEN $3 THEN NOW() ELSE NULL END`,
+      [userId, rawId, nextDeleted],
+    ),
+  ])
 
   const countRes = await db.query<{ likes_count: number }>(
     `UPDATE community_posts
@@ -345,9 +417,23 @@ inspirationRoutes.post('/inspiration/:id/like', requireAuth, async (c) => {
     [rawId],
   )
 
-  return c.json({
-    liked,
+  return {
+    ok: true,
+    liked: nextActive,
+    favorited: nextActive,
     likesCount: countRes.rows[0]?.likes_count ?? 0,
+  }
+}
+
+inspirationRoutes.post('/inspiration/:id/like', requireAuth, async (c) => {
+  const userRow = c.get('userRow')!
+  const rawId = c.req.param('id') || ''
+  const res = await toggleUserInspirationStar(userRow.id, rawId)
+  if (!res.ok) return c.json({ error: res.error }, 400)
+  return c.json({
+    liked: res.liked,
+    favorited: res.favorited,
+    likesCount: res.likesCount,
   })
 })
 
@@ -355,26 +441,13 @@ inspirationRoutes.post('/inspiration/:id/like', requireAuth, async (c) => {
 inspirationRoutes.post('/inspiration/:id/favorite', requireAuth, async (c) => {
   const userRow = c.get('userRow')!
   const rawId = c.req.param('id') || ''
-  const db = await getDb()
-
-  const isTemplate = rawId.startsWith('tpl-') || /^\d+$/.test(rawId)
-  const targetType = isTemplate ? 'template' : 'post'
-  const canonicalId = isTemplate
-    ? `tpl-${rawId.replace(/^tpl-/, '')}`
-    : rawId
-
-  const toggleRes = await db.query<{ is_deleted: boolean }>(
-    `INSERT INTO favorites (user_id, target_type, target_id, is_deleted)
-     VALUES ($1, $2, $3, FALSE)
-     ON CONFLICT (user_id, target_type, target_id)
-     DO UPDATE SET
-       is_deleted = NOT favorites.is_deleted,
-       deleted_at = CASE WHEN NOT favorites.is_deleted THEN NOW() ELSE NULL END
-     RETURNING is_deleted`,
-    [userRow.id, targetType, canonicalId],
-  )
-
-  return c.json({ favorited: !toggleRes.rows[0].is_deleted })
+  const res = await toggleUserInspirationStar(userRow.id, rawId)
+  if (!res.ok) return c.json({ error: res.error }, 400)
+  return c.json({
+    liked: res.liked,
+    favorited: res.favorited,
+    likesCount: res.likesCount,
+  })
 })
 
 inspirationRoutes.get('/favorites', requireAuth, async (c) => {

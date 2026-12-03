@@ -455,14 +455,14 @@ export function fetchInspirationDetailApi(id: string) {
 }
 
 export function toggleLikeApi(id: string) {
-  return apiFetch<{ liked: boolean; likesCount: number }>(
+  return apiFetch<{ liked: boolean; favorited: boolean; likesCount: number }>(
     `/api/inspiration/${encodeURIComponent(id)}/like`,
     { method: 'POST' },
   )
 }
 
 export function toggleFavoriteApi(id: string) {
-  return apiFetch<{ favorited: boolean }>(
+  return apiFetch<{ liked: boolean; favorited: boolean; likesCount: number }>(
     `/api/inspiration/${encodeURIComponent(id)}/favorite`,
     { method: 'POST' },
   )
