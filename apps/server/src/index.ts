@@ -94,7 +94,7 @@ app.route('/api', chatRoutes)
 app.route('/api', inspirationRoutes)
 
 // Serve built PWA frontend (`apps/web/dist`) + SPA fallback in production
-const webDistDir = path.resolve(CONFIG.sqlInitDir, '../../web/dist')
+const webDistDir = path.resolve(CONFIG.sqlInitDir, '../../../web/dist')
 const MIME_BY_EXT: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
