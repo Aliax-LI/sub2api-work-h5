@@ -37,6 +37,8 @@ export async function bootstrapDatabase(): Promise<void> {
   await db.exec(`
     ALTER TABLE users ADD COLUMN IF NOT EXISTS bound_api_key TEXT NOT NULL DEFAULT '';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS bound_group_allows_image BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE community_posts DROP CONSTRAINT IF EXISTS community_posts_work_id_fkey;
+    ALTER TABLE community_posts ALTER COLUMN work_id DROP NOT NULL;
 
     DELETE FROM post_likes
       WHERE post_id IN (

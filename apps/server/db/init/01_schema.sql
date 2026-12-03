@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS users (
   status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'banned')),
   preferences_json JSONB NOT NULL DEFAULT '{
     "defaultImageModel": "gpt-image-2.5",
+    "defaultChatModel": "auto",
     "defaultRatio": "3:4",
     "defaultQuality": "high",
     "defaultCount": 1,
@@ -195,7 +196,7 @@ CREATE TRIGGER trg_user_works_updated_at
 -- 7. 灵感广场社区公开作品表（存储公开成片、标题、分类、标签与提示词）
 CREATE TABLE IF NOT EXISTS community_posts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  work_id UUID NOT NULL REFERENCES user_works(id),
+  work_id UUID,
   user_id UUID NOT NULL REFERENCES users(id),
   title VARCHAR(120) NOT NULL,
   description VARCHAR(400) NOT NULL DEFAULT '',

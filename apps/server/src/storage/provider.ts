@@ -130,9 +130,26 @@ export interface PersistedImageAsset {
  * asset and a fast 640px WebP thumbnail, and computes aspectRatio (width / height
  * matching templates_all.json or height/width? Wait: let's check aspect_ratio convention!).
  */
+export async function encodeBufferToInMemoryWebpDataUrl(
+  rawBuffer: Buffer,
+): Promise<{ dataUrl: string; aspectRatio: number }> {
+  const { data, info } = await sharp(rawBuffer)
+    .rotate()
+    .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 90 })
+    .toBuffer({ resolveWithObject: true })
+  const w = info.width || 1024
+  const h = info.height || 1280
+  const aspectRatio = Math.round((w / Math.max(1, h)) * 1000) / 1000
+  return {
+    dataUrl: `data:image/webp;base64,${data.toString('base64')}`,
+    aspectRatio,
+  }
+}
+
 export async function persistImageAsset(
   rawBuffer: Buffer,
-  folder: 'refs' | 'works' | 'avatars',
+  folder: 'refs' | 'works' | 'avatars' | 'community',
 ): Promise<PersistedImageAsset> {
   const storage = getStorage()
   const id = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`
@@ -172,12 +189,16 @@ export async function persistImageAsset(
           .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true })
           .jpeg({ quality: 90 })
           .toBuffer()
-      : rawBuffer
+      : folder === 'community'
+        ? await img
+            .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 90 })
+            .toBuffer()
+        : rawBuffer
 
   const finalMeta = await sharp(fullBuf).metadata()
   const width = finalMeta.width || meta.width || 1024
   const height = finalMeta.height || meta.height || 1280
-  // InspirationPage uses CSS `aspectRatio: ${item.aspectRatio}` (= width / height)
   const rawRatio = width / Math.max(1, height)
   const aspectRatio = Math.round(Math.min(1.8, Math.max(0.55, rawRatio)) * 100) / 100
 
@@ -186,8 +207,9 @@ export async function persistImageAsset(
     .webp({ quality: 82 })
     .toBuffer()
 
-  const finalExt = folder === 'refs' ? 'jpg' : ext
-  const finalType = folder === 'refs' ? 'image/jpeg' : contentType
+  const finalExt = folder === 'refs' ? 'jpg' : folder === 'community' ? 'webp' : ext
+  const finalType =
+    folder === 'refs' ? 'image/jpeg' : folder === 'community' ? 'image/webp' : contentType
 
   const [fullSaved, thumbSaved] = await Promise.all([
     storage.putObject({

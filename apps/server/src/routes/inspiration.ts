@@ -11,6 +11,11 @@ import {
   requireAuth,
   type AppVariables,
 } from '../middleware/auth.js'
+import {
+  decodeDataUrl,
+  persistImageAsset,
+  resolveImageSourceToBuffer,
+} from '../storage/provider.js'
 import { formatShortTime } from './sessions.js'
 
 export const inspirationRoutes = new Hono<{ Variables: AppVariables }>()
@@ -584,78 +589,143 @@ inspirationRoutes.post('/works/:id/restore', requireAuth, async (c) => {
 })
 
 // 6. Publish / Unpublish to Community Square (`/api/community/posts*`)
-// Strictly publishes ONLY final image_url / thumb_url, keeping original_url private!
+// ONLY when a user explicitly publishes to the Inspiration Square is the final
+// image uploaded & persisted to server storage + PostgreSQL `community_posts`!
+inspirationRoutes.get('/community/mine', requireAuth, async (c) => {
+  const userRow = c.get('userRow')!
+  const db = await getDb()
+  const { favoritedSet, likedSet } = await loadUserInteractionSets(userRow.id)
+
+  const res = await db.query<CommunityPostJoinedRow>(
+    `SELECT p.*, u.nickname AS author_nickname, u.avatar_url AS author_avatar
+     FROM community_posts p
+     JOIN users u ON u.id = p.user_id
+     WHERE p.user_id = $1 AND p.is_deleted = FALSE
+     ORDER BY p.created_at DESC
+     LIMIT 100`,
+    [userRow.id],
+  )
+
+  const publishedByWorkId: Record<string, string> = {}
+  for (const r of res.rows) {
+    if (r.work_id) {
+      publishedByWorkId[r.work_id] = r.id
+    }
+  }
+
+  return c.json({
+    items: res.rows.map((r) =>
+      mapCommunityRow(r, userRow.id, favoritedSet, likedSet),
+    ),
+    publishedByWorkId,
+  })
+})
+
 inspirationRoutes.post('/community/posts', requireAuth, async (c) => {
   const userRow = c.get('userRow')!
   const db = await getDb()
+  const contentType = c.req.header('content-type') || ''
 
-  const body = await c.req.json<{
-    workId?: string
-    imageUrl?: string
-    thumbUrl?: string
-    prompt?: string
-    model?: string
-    size?: string
-    aspectRatio?: number
-    requiresImage?: boolean
-    title: string
-    description?: string
-    category: Exclude<TemplateCategoryId, 'all' | 'community'>
-    tags?: string[]
-    showPrompt?: boolean
-  }>()
+  let workId: string | null = null
+  let rawBuffer: Buffer | null = null
+  let remoteOrDataUrl = ''
+  let title = ''
+  let description = ''
+  let prompt = ''
+  let model = CONFIG.sub2apiDefaultImageModel
+  let size = '3:4'
+  let category: Exclude<TemplateCategoryId, 'all' | 'community'> = 'portrait'
+  let tags: string[] = []
+  let requiresImage = false
+  let showPrompt = true
 
-  let workRow: DbWorkRow | undefined
-  if (body.workId && UUID_RE.test(body.workId)) {
-    const found = await db.query<DbWorkRow>(
-      `SELECT *, NULL::uuid AS published_post_id
-       FROM user_works
-       WHERE id = $1 AND user_id = $2 AND is_deleted = FALSE
-       LIMIT 1`,
-      [body.workId, userRow.id],
-    )
-    workRow = found.rows[0]
-  }
-
-  // If publishing directly from an ephemeral output not yet in user_works, save work first
-  if (!workRow) {
-    if (!body.imageUrl) {
-      return c.json({ error: '未找到可发布的作品图片' }, 400)
+  if (contentType.includes('multipart/form-data')) {
+    const form = await c.req.formData()
+    const file = form.get('file')
+    if (file instanceof File) {
+      rawBuffer = Buffer.from(await file.arrayBuffer())
     }
-    const createdWork = await db.query<DbWorkRow>(
-      `INSERT INTO user_works (
-         user_id, image_url, thumb_url, original_url, prompt, model, size, aspect_ratio
-       ) VALUES ($1, $2, $3, '', $4, $5, $6, $7)
-       RETURNING *, NULL::uuid AS published_post_id`,
-      [
-        userRow.id,
-        body.imageUrl,
-        body.thumbUrl || body.imageUrl,
-        body.prompt || '',
-        body.model || CONFIG.sub2apiDefaultImageModel,
-        body.size || '3:4',
-        Number(body.aspectRatio) || 1.2,
-      ],
-    )
-    workRow = createdWork.rows[0]
+    const rawWorkId = String(form.get('workId') || '').trim()
+    workId = UUID_RE.test(rawWorkId) ? rawWorkId : null
+    remoteOrDataUrl = String(form.get('imageUrl') || '').trim()
+    title = String(form.get('title') || '').trim()
+    description = String(form.get('description') || '').trim()
+    prompt = String(form.get('prompt') || '').trim()
+    model = String(form.get('model') || CONFIG.sub2apiDefaultImageModel).trim()
+    size = String(form.get('size') || '3:4').trim()
+    category = (String(form.get('category') || 'portrait').trim() ||
+      'portrait') as Exclude<TemplateCategoryId, 'all' | 'community'>
+    const tagsRaw = String(form.get('tags') || '').trim()
+    if (tagsRaw) {
+      try {
+        const parsed = JSON.parse(tagsRaw)
+        if (Array.isArray(parsed)) tags = parsed.map(String)
+      } catch {
+        tags = tagsRaw.split(',').map((s) => s.trim())
+      }
+    }
+    requiresImage = form.get('requiresImage') === 'true'
+    showPrompt = form.get('showPrompt') !== 'false'
+  } else {
+    const body = await c.req.json<{
+      workId?: string
+      imageUrl?: string
+      prompt?: string
+      model?: string
+      size?: string
+      requiresImage?: boolean
+      title: string
+      description?: string
+      category: Exclude<TemplateCategoryId, 'all' | 'community'>
+      tags?: string[]
+      showPrompt?: boolean
+    }>()
+    workId = body.workId && UUID_RE.test(body.workId) ? body.workId : null
+    remoteOrDataUrl = (body.imageUrl || '').trim()
+    title = (body.title || '').trim()
+    description = (body.description || '').trim()
+    prompt = (body.prompt || '').trim()
+    model = body.model || CONFIG.sub2apiDefaultImageModel
+    size = body.size || '3:4'
+    category = body.category || 'portrait'
+    tags = Array.isArray(body.tags) ? body.tags : []
+    requiresImage = Boolean(body.requiresImage)
+    showPrompt = body.showPrompt !== false
   }
 
-  // Check if already published
-  const existingPost = await db.query<{ id: string }>(
-    `SELECT id FROM community_posts
-     WHERE work_id = $1 AND is_deleted = FALSE
-     LIMIT 1`,
-    [workRow.id],
-  )
-  if (existingPost.rows[0]) {
-    return c.json({ error: '该作品已发布在灵感广场' }, 409)
+  // Prevent duplicate active publish of the same local work
+  if (workId) {
+    const existingPost = await db.query<{ id: string }>(
+      `SELECT id FROM community_posts
+       WHERE work_id = $1 AND user_id = $2 AND is_deleted = FALSE
+       LIMIT 1`,
+      [workId, userRow.id],
+    )
+    if (existingPost.rows[0]) {
+      return c.json({ error: '该作品已发布在灵感广场' }, 409)
+    }
   }
+
+  if (!rawBuffer) {
+    if (!remoteOrDataUrl) {
+      return c.json({ error: '请上传需要发布的作品图片' }, 400)
+    }
+    if (remoteOrDataUrl.startsWith('data:image/')) {
+      rawBuffer = decodeDataUrl(remoteOrDataUrl).buffer
+    } else {
+      rawBuffer = (await resolveImageSourceToBuffer(remoteOrDataUrl)).buffer
+    }
+  }
+
+  const persisted = await persistImageAsset(rawBuffer, 'community')
 
   const status =
     CONFIG.communityReviewMode === 'manual' ? 'pending_review' : 'published'
-  const cleanTags = Array.isArray(body.tags)
-    ? body.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 3)
-    : ['人像写真']
+  const cleanTags = tags
+    .map((t) => String(t).trim())
+    .filter(Boolean)
+    .slice(0, 3)
+  if (cleanTags.length === 0) cleanTags.push('人像写真')
 
   const postIns = await db.query<CommunityPostJoinedRow>(
     `INSERT INTO community_posts (
@@ -664,20 +734,20 @@ inspirationRoutes.post('/community/posts', requireAuth, async (c) => {
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15)
      RETURNING *, $16::text AS author_nickname, $17::text AS author_avatar`,
     [
-      workRow.id,
+      workId,
       userRow.id,
-      (body.title || '我的光影作品').trim().slice(0, 120),
-      (body.description || '').trim().slice(0, 400),
-      workRow.image_url,
-      workRow.thumb_url || workRow.image_url,
-      Number(workRow.aspect_ratio) || 1.2,
-      workRow.prompt || body.prompt || '',
-      workRow.model || CONFIG.sub2apiDefaultImageModel,
-      workRow.size || '3:4',
-      body.category || 'portrait',
+      (title || '我的光影作品').slice(0, 120),
+      description.slice(0, 400),
+      persisted.url,
+      persisted.thumbUrl,
+      persisted.aspectRatio,
+      prompt,
+      model,
+      size,
+      category,
       JSON.stringify(cleanTags),
-      Boolean(workRow.original_url || body.requiresImage),
-      body.showPrompt !== false,
+      requiresImage,
+      showPrompt,
       status,
       userRow.nickname,
       userRow.avatar_url,
@@ -693,7 +763,7 @@ inspirationRoutes.post('/community/posts', requireAuth, async (c) => {
         favoritedSet,
         likedSet,
       ),
-      workId: workRow.id,
+      workId: workId || postIns.rows[0].id,
     },
     201,
   )

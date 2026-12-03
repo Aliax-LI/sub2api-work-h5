@@ -510,7 +510,16 @@ export async function fetchSub2UsageLogs(
   })
 }
 
-export async function listSub2ImageModels(apiKey: string): Promise<string[]> {
+export async function listSub2AvailableModels(apiKey: string): Promise<{
+  imageModels: string[]
+  chatModels: string[]
+}> {
+  if (!apiKey) {
+    return {
+      imageModels: [CONFIG.sub2apiDefaultImageModel, 'gpt-image-2'],
+      chatModels: [CONFIG.sub2apiDefaultChatModel],
+    }
+  }
   try {
     const res = await sub2Request<{ data?: Array<{ id?: string }> }>({
       url: '/v1/models',
@@ -519,15 +528,40 @@ export async function listSub2ImageModels(apiKey: string): Promise<string[]> {
       rawResponse: true,
       timeoutMs: 10_000,
     })
-    const dynamic = (Array.isArray(res?.data) ? res.data : [])
-      .map((m) => String(m.id || ''))
-      .filter((id) => /^gpt-image/i.test(id))
-    return Array.from(
-      new Set([CONFIG.sub2apiDefaultImageModel, ...dynamic]),
+    const allIds = (Array.isArray(res?.data) ? res.data : [])
+      .map((m) => String(m.id || '').trim())
+      .filter(Boolean)
+
+    const imageDynamic = allIds.filter((id) =>
+      /^(gpt-image|dall-e|flux|seedream|recraft|ideogram|midjourney)/i.test(id),
     )
+    const chatDynamic = allIds.filter(
+      (id) =>
+        !/image|dall-e|flux|seedream|recraft|ideogram|midjourney|embedding|tts|whisper|audio|realtime|moderation|rerank|babbage|davinci/i.test(
+          id,
+        ),
+    )
+
+    return {
+      imageModels:
+        imageDynamic.length > 0
+          ? Array.from(new Set([CONFIG.sub2apiDefaultImageModel, ...imageDynamic]))
+          : [CONFIG.sub2apiDefaultImageModel, 'gpt-image-2'],
+      chatModels: Array.from(
+        new Set([CONFIG.sub2apiDefaultChatModel, ...chatDynamic]),
+      ),
+    }
   } catch {
-    return [CONFIG.sub2apiDefaultImageModel, 'gpt-image-2', 'gpt-image-1']
+    return {
+      imageModels: [CONFIG.sub2apiDefaultImageModel, 'gpt-image-2'],
+      chatModels: [CONFIG.sub2apiDefaultChatModel],
+    }
   }
+}
+
+export async function listSub2ImageModels(apiKey: string): Promise<string[]> {
+  const { imageModels } = await listSub2AvailableModels(apiKey)
+  return imageModels
 }
 
 const SLOW_IMAGE_ORIGIN = 'https://chatgpt2api.343426.xyz'
@@ -860,6 +894,7 @@ function deltaFromSseJson(raw: unknown): string {
 
 export async function streamSub2AssistantChat(input: {
   apiKey: string
+  model?: string
   history: Array<{
     role: 'user' | 'assistant'
     text: string
@@ -872,57 +907,133 @@ export async function streamSub2AssistantChat(input: {
   }) => void
   signal?: AbortSignal
 }): Promise<{ visibleText: string; recipes: PromptRecipe[] }> {
-  const openResponsesInput = input.history.map((msg) => {
-    if (msg.role === 'assistant') {
-      return {
-        type: 'message',
-        role: 'assistant',
-        content: [{ type: 'output_text', text: msg.text || ' ' }],
-      }
-    }
-    const content: Array<Record<string, unknown>> = []
-    if (msg.text.trim()) {
-      content.push({ type: 'input_text', text: msg.text.trim() })
-    }
-    for (const imgUrl of msg.refImages || []) {
-      if (/^(https?:\/\/|data:image\/)/i.test(imgUrl)) {
-        content.push({
-          type: 'input_image',
-          image_url: imgUrl,
-          detail: 'auto',
+  const chosenModel = (input.model || CONFIG.sub2apiDefaultChatModel).trim() || 'auto'
+  const preferChatCompletions = /^(claude|gemini|deepseek|qwen|glm|kimi|doubao)/i.test(
+    chosenModel,
+  )
+
+  const buildChatCompletionsRequest = () => {
+    const chatMessages: Array<Record<string, unknown>> = [
+      { role: 'system', content: ASSISTANT_SYSTEM_INSTRUCTIONS },
+    ]
+    for (const msg of input.history) {
+      if (msg.role === 'assistant') {
+        chatMessages.push({
+          role: 'assistant',
+          content: msg.text || ' ',
+        })
+      } else if (msg.refImages && msg.refImages.length > 0) {
+        const parts: Array<Record<string, unknown>> = []
+        if (msg.text.trim()) {
+          parts.push({ type: 'text', text: msg.text.trim() })
+        }
+        for (const imgUrl of msg.refImages) {
+          if (/^(https?:\/\/|data:image\/)/i.test(imgUrl)) {
+            parts.push({
+              type: 'image_url',
+              image_url: { url: imgUrl },
+            })
+          }
+        }
+        chatMessages.push({
+          role: 'user',
+          content:
+            parts.length > 0
+              ? parts
+              : [{ type: 'text', text: '请帮我分析画面并提供出图方案' }],
+        })
+      } else {
+        chatMessages.push({
+          role: 'user',
+          content: msg.text.trim() || '请帮我分析画面并提供出图方案',
         })
       }
     }
-    if (content.length === 0) {
-      content.push({ type: 'input_text', text: '请帮我分析画面并提供出图方案' })
-    }
-    return {
-      type: 'message',
-      role: 'user',
-      content,
-    }
-  })
 
-  const res = await resilientFetch(
-    `${CONFIG.sub2apiBaseUrl}/v1/responses`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${input.apiKey}`,
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
+    return resilientFetch(
+      `${CONFIG.sub2apiBaseUrl}/v1/chat/completions`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${input.apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          model: chosenModel,
+          messages: chatMessages,
+          stream: true,
+        }),
+        signal: input.signal ?? AbortSignal.timeout(120_000),
       },
-      body: JSON.stringify({
-        model: CONFIG.sub2apiDefaultChatModel,
-        instructions: ASSISTANT_SYSTEM_INSTRUCTIONS,
-        input: openResponsesInput,
-        stream: true,
-        store: false,
-      }),
-      signal: input.signal ?? AbortSignal.timeout(120_000),
-    },
-    2,
-  )
+      2,
+    )
+  }
+
+  let res: Response
+  if (preferChatCompletions) {
+    res = await buildChatCompletionsRequest()
+  } else {
+    const openResponsesInput = input.history.map((msg) => {
+      if (msg.role === 'assistant') {
+        return {
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: msg.text || ' ' }],
+        }
+      }
+      const content: Array<Record<string, unknown>> = []
+      if (msg.text.trim()) {
+        content.push({ type: 'input_text', text: msg.text.trim() })
+      }
+      for (const imgUrl of msg.refImages || []) {
+        if (/^(https?:\/\/|data:image\/)/i.test(imgUrl)) {
+          content.push({
+            type: 'input_image',
+            image_url: imgUrl,
+            detail: 'auto',
+          })
+        }
+      }
+      if (content.length === 0) {
+        content.push({ type: 'input_text', text: '请帮我分析画面并提供出图方案' })
+      }
+      return {
+        type: 'message',
+        role: 'user',
+        content,
+      }
+    })
+
+    res = await resilientFetch(
+      `${CONFIG.sub2apiBaseUrl}/v1/responses`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${input.apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          model: chosenModel,
+          instructions: ASSISTANT_SYSTEM_INSTRUCTIONS,
+          input: openResponsesInput,
+          stream: true,
+          store: false,
+        }),
+        signal: input.signal ?? AbortSignal.timeout(120_000),
+      },
+      2,
+    )
+
+    // Automatic fallback to /v1/chat/completions if current group/model does not implement /v1/responses
+    if (!res.ok && (res.status === 404 || res.status === 400 || res.status === 422 || res.status === 501)) {
+      const fallbackRes = await buildChatCompletionsRequest().catch(() => null)
+      if (fallbackRes && fallbackRes.ok) {
+        res = fallbackRes
+      }
+    }
+  }
 
   if (!res.ok || !res.body) {
     const errText = await res.text().catch(() => '')

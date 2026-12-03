@@ -9,7 +9,12 @@ import { useAppStore } from '../stores/useAppStore'
 import { BottomSheet } from './BottomSheet'
 
 export function PublishToSquareSheet() {
-  const { publishWorkTarget, openPublishSheet, publishWorkToCommunity } = useAppStore()
+  const {
+    publishWorkTarget,
+    publishingWork,
+    openPublishSheet,
+    publishWorkToCommunity,
+  } = useAppStore()
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [category, setCategory] =
@@ -62,11 +67,12 @@ export function PublishToSquareSheet() {
       footer={
         <button
           type="button"
+          disabled={publishingWork}
           onClick={handleSubmit}
-          className="w-full h-12 rounded-[14px] bg-[var(--obsidian)] text-white text-[14px] font-semibold flex items-center justify-center gap-2 press-scale"
+          className="w-full h-12 rounded-[14px] bg-[var(--obsidian)] disabled:opacity-60 text-white text-[14px] font-semibold flex items-center justify-center gap-2 press-scale"
         >
           <Sparkles className="w-4 h-4 text-[#E6C57B]" />
-          <span>确认发布作品</span>
+          <span>{publishingWork ? '正在上传发布…' : '确认发布作品'}</span>
         </button>
       }
     >
@@ -81,7 +87,7 @@ export function PublishToSquareSheet() {
             <div className="flex-1 min-w-0 space-y-1">
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--status-success)]">
                 <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>仅发布成图，参考原图保留在私密记录</span>
+                <span>仅上传该成图至广场，参考原图保留在本地浏览器</span>
               </div>
               <p className="text-[12px] text-[var(--ink-secondary)] line-clamp-2">
                 {publishWorkTarget.prompt}

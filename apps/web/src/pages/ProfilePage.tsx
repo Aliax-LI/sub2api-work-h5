@@ -23,6 +23,7 @@ export function ProfilePage() {
     user,
     account,
     works,
+    myPublishedPosts,
     inspirationItems,
     favoritedItemsList,
     setPwaSheetOpen,
@@ -33,10 +34,14 @@ export function ProfilePage() {
   const [tab, setTab] = useState<ProfileTab>('works')
   const [manageMode, setManageMode] = useState(false)
 
-  const publishedItems = useMemo(
-    () => inspirationItems.filter((i) => i.source === 'community' && i.isMine),
-    [inspirationItems],
-  )
+  const publishedItems = useMemo(() => {
+    const map = new Map<string, (typeof inspirationItems)[number]>()
+    for (const it of myPublishedPosts) map.set(it.id, it)
+    for (const it of inspirationItems) {
+      if (it.source === 'community' && it.isMine) map.set(it.id, it)
+    }
+    return Array.from(map.values())
+  }, [myPublishedPosts, inspirationItems])
   const favoritedItems = useMemo(() => {
     const map = new Map<string, (typeof inspirationItems)[number]>()
     for (const it of favoritedItemsList) map.set(it.id, it)

@@ -13,7 +13,7 @@ import {
   ensureDedicatedApiKey,
   fetchSub2Groups,
   fetchSub2UsageLogs,
-  listSub2ImageModels,
+  listSub2AvailableModels,
   redeemSub2Code,
   Sub2HttpError,
   switchSub2KeyGroup,
@@ -217,11 +217,12 @@ accountRoutes.put('/config/group', async (c) => {
     ],
   )
 
-  const models = await listSub2ImageModels(switched.apiKey)
+  const modelLists = await listSub2AvailableModels(switched.apiKey)
   return c.json({
     user: serializeUserProfile(upd.rows[0]),
     groups: switched.groups,
-    availableImageModels: models,
+    availableImageModels: modelLists.imageModels,
+    availableChatModels: modelLists.chatModels,
   })
 })
 
@@ -256,18 +257,26 @@ accountRoutes.post('/config/sync-key', async (c) => {
     ],
   )
 
-  const models = await listSub2ImageModels(synced.apiKey)
+  const modelLists = await listSub2AvailableModels(synced.apiKey)
   return c.json({
     user: serializeUserProfile(upd.rows[0]),
     groups: synced.groups,
-    availableImageModels: models,
+    availableImageModels: modelLists.imageModels,
+    availableChatModels: modelLists.chatModels,
   })
 })
 
 accountRoutes.get('/config/models', async (c) => {
   const userRow = c.get('userRow')!
-  const models = userRow.bound_api_key
-    ? await listSub2ImageModels(userRow.bound_api_key)
-    : [CONFIG.sub2apiDefaultImageModel]
-  return c.json({ models })
+  const modelLists = userRow.bound_api_key
+    ? await listSub2AvailableModels(userRow.bound_api_key)
+    : {
+        imageModels: [CONFIG.sub2apiDefaultImageModel],
+        chatModels: [CONFIG.sub2apiDefaultChatModel],
+      }
+  return c.json({
+    models: modelLists.imageModels,
+    imageModels: modelLists.imageModels,
+    chatModels: modelLists.chatModels,
+  })
 })

@@ -85,6 +85,7 @@ export const IMAGE_QUALITIES: Array<{ id: ImageQualityId; label: string }> = [
 
 export interface UserPreferences {
   defaultImageModel: string
+  defaultChatModel: string
   defaultRatio: AspectRatioId
   defaultQuality: ImageQualityId
   defaultCount: number

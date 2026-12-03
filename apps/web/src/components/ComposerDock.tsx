@@ -27,7 +27,7 @@ interface ComposerDockProps {
   mode: SessionKind
 }
 
-type ActivePopover = null | 'photo' | 'model' | 'ratio' | 'count'
+type ActivePopover = null | 'photo' | 'model' | 'chatModel' | 'ratio' | 'count'
 
 const IMG2IMG_INTENTS = [
   '复古胶片感',
@@ -136,11 +136,13 @@ export function ComposerDock({ mode }: ComposerDockProps) {
     activeRecipe,
     setActiveRecipe,
     imageModel,
+    chatModel,
     ratio,
     count,
     quality,
     setImageParams,
     availableImageModels,
+    availableChatModels,
     works,
     inspirationItems,
     user,
@@ -389,6 +391,59 @@ export function ComposerDock({ mode }: ComposerDockProps) {
                       </div>
                       <p className="text-[12px] text-[var(--ink-muted)] mt-0.5 truncate">
                         {meta.desc}
+                      </p>
+                    </div>
+                  </div>
+                  {active && (
+                    <Check className="w-4 h-4 text-[var(--ink-primary)] shrink-0" />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 2b. Chat Model Selector Popover (Assistant Mode) */}
+      {openPopover === 'chatModel' && mode === 'assistant' && (
+        <div className="relative z-30 mb-2 rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-float)] p-2 max-h-[280px] overflow-y-auto no-scrollbar anim-pop-up">
+          <p className="px-3 pt-1.5 pb-1 text-[12px] font-medium text-[var(--ink-muted)]">
+            选择对话模型
+          </p>
+          <div className="space-y-1">
+            {availableChatModels.map((m) => {
+              const active = (chatModel || 'auto') === m
+              const isAuto = m === 'auto'
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    setImageParams({ chatModel: m })
+                    setOpenPopover(null)
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-[14px] flex items-center justify-between gap-3 text-left transition-colors press-scale ${
+                    active
+                      ? 'bg-[var(--bg-recessed)]'
+                      : 'hover:bg-[var(--bg-canvas)]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 ${
+                        active
+                          ? 'bg-[var(--obsidian)] text-white'
+                          : 'bg-[var(--bg-recessed)] text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      <Sparkles className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-[14px] font-semibold text-[var(--ink-primary)] truncate">
+                        {isAuto ? '自动路由' : m}
+                      </span>
+                      <p className="text-[12px] text-[var(--ink-muted)] truncate">
+                        {isAuto ? '根据当前创作线路自动匹配最优对话模型' : '使用指定模型进行构思与提示词生成'}
                       </p>
                     </div>
                   </div>
@@ -760,14 +815,32 @@ export function ComposerDock({ mode }: ComposerDockProps) {
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => togglePopover('photo')}
-                className="h-8 px-3 rounded-full bg-[var(--bg-recessed)] hover:bg-[var(--bg-pressed)] text-[12px] font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 press-scale"
-              >
-                <ImagePlus className="w-3.5 h-3.5 shrink-0" />
-                <span>带图提问</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => togglePopover('chatModel')}
+                  aria-label="对话模型"
+                  className={`h-8 px-2.5 rounded-full flex items-center gap-1 text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors press-scale ${
+                    openPopover === 'chatModel'
+                      ? 'bg-[var(--obsidian)] text-white'
+                      : 'bg-[var(--bg-recessed)] text-[var(--ink-primary)] hover:bg-[var(--bg-pressed)]'
+                  }`}
+                >
+                  <Box className="w-3.5 h-3.5 shrink-0" />
+                  <span className="max-w-[120px] truncate">
+                    {!chatModel || chatModel === 'auto' ? '自动路由' : chatModel}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => togglePopover('photo')}
+                  className="h-8 px-3 rounded-full bg-[var(--bg-recessed)] hover:bg-[var(--bg-pressed)] text-[12px] font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 press-scale"
+                >
+                  <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+                  <span>带图提问</span>
+                </button>
+              </>
             )}
           </div>
 

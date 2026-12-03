@@ -30,6 +30,7 @@ import { ComposerDock } from '../components/ComposerDock'
 import { TabBar } from '../components/TabBar'
 import { ImageLightbox } from '../components/ImageLightbox'
 import { buildFileDownloadUrl } from '../lib/api'
+import { triggerImageDownload } from '../lib/localMediaDb'
 
 const HERO_SHOWCASE_PRESETS: Array<{
   title: string
@@ -284,7 +285,13 @@ export function CreatePage() {
   const messages = activeSession?.messages || []
 
   const [shuffleStep, setShuffleStep] = useState(0)
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null)
+  const [lightboxState, setLightboxState] = useState<{
+    images: string[]
+    index: number
+    compareOriginalUrl?: string
+    initialCompareMode?: boolean
+    canEditResult?: boolean
+  } | null>(null)
   const [showScrollBottom, setShowScrollBottom] = useState(false)
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -397,30 +404,30 @@ export function CreatePage() {
 
   const handleDownloadImage = (imageUrl: string, id: string) => {
     const filename = `guangxia-${id.slice(0, 8)}.jpg`
-    const link = document.createElement('a')
-    link.href = buildFileDownloadUrl(imageUrl, filename)
-    link.download = filename
-    link.click()
+    void triggerImageDownload(imageUrl, filename, buildFileDownloadUrl)
     showToast('已开始保存高清原图', 'success')
   }
 
   const isSavedWork = (workId?: string) =>
     Boolean(workId && works.some((w) => w.id === workId))
 
-  const buildWorkFromOutput = (o: {
-    id: string
-    workId?: string
-    imageUrl?: string
-    originalUrl?: string
-    prompt?: string
-    model?: string
-    size?: string
-    publishedPostId?: string | null
-  }): WorkItem => ({
+  const buildWorkFromOutput = (
+    o: {
+      id: string
+      workId?: string
+      imageUrl?: string
+      originalUrl?: string
+      prompt?: string
+      model?: string
+      size?: string
+      publishedPostId?: string | null
+    },
+    fallbackOriginalUrl?: string,
+  ): WorkItem => ({
     id: o.workId || o.id,
     imageUrl: o.imageUrl || '',
     thumbUrl: o.imageUrl || '',
-    originalUrl: o.originalUrl,
+    originalUrl: o.originalUrl || fallbackOriginalUrl,
     prompt: o.prompt || 'AI 影像创作',
     model: o.model || 'gpt-image-2.5',
     size: o.size || '3:4',
@@ -690,7 +697,7 @@ export function CreatePage() {
           )
         ) : (
           <div className="px-4 py-4 space-y-5">
-            {messages.map((msg) =>
+            {messages.map((msg, msgIdx) =>
               msg.role === 'user' ? (
                 <div
                   key={msg.id}
@@ -702,7 +709,12 @@ export function CreatePage() {
                         <button
                           key={`${src.slice(0, 20)}-${idx}`}
                           type="button"
-                          onClick={() => setLightboxUrl(src)}
+                          onClick={() =>
+                            setLightboxState({
+                              images: msg.refImages!,
+                              index: idx,
+                            })
+                          }
                           className="w-15 h-15 rounded-[13px] overflow-hidden border border-[var(--border-subtle)] shadow-[var(--shadow-card)] bg-[var(--bg-recessed)] press-scale"
                         >
                           <img
@@ -775,6 +787,22 @@ export function CreatePage() {
                         const workId = out.workId || out.id
                         const saved = isSavedWork(out.workId)
                         const published = Boolean(out.publishedPostId)
+                        const prevUserMsg =
+                          msgIdx > 0 && messages[msgIdx - 1]?.role === 'user'
+                            ? messages[msgIdx - 1]
+                            : undefined
+                        const refCount = prevUserMsg?.refImages?.length ?? (out.originalUrl ? 1 : 0)
+                        // Comparison is only valid for single-reference tasks (never multi-reference synthesis)
+                        const singleCompareUrl =
+                          refCount === 1
+                            ? out.originalUrl || prevUserMsg?.refImages?.[0]
+                            : undefined
+                        const batchReadyUrls = (msg.outputs || [])
+                          .filter((item) => item.status === 'ready' && item.imageUrl)
+                          .map((item) => item.imageUrl!)
+                        const batchIdx = out.imageUrl
+                          ? Math.max(0, batchReadyUrls.indexOf(out.imageUrl))
+                          : 0
 
                         return (
                           <div
@@ -790,27 +818,23 @@ export function CreatePage() {
                                 src={out.imageUrl}
                                 alt={out.prompt || '生成作品'}
                                 onClick={() => {
-                                  if (out.originalUrl) {
-                                    navigate(`/compare/${workId}`)
-                                  } else if (out.imageUrl) {
-                                    setLightboxUrl(out.imageUrl)
-                                  }
+                                  if (!out.imageUrl) return
+                                  setLightboxState({
+                                    images:
+                                      batchReadyUrls.length > 0
+                                        ? batchReadyUrls
+                                        : [out.imageUrl],
+                                    index: batchIdx,
+                                    compareOriginalUrl: singleCompareUrl,
+                                    initialCompareMode: false,
+                                    canEditResult: true,
+                                  })
                                 }}
                                 className="w-auto max-w-full h-auto max-h-[380px] object-contain block mx-auto cursor-zoom-in"
                               />
-                              {out.originalUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() => navigate(`/compare/${workId}`)}
-                                  className="absolute top-2.5 left-2.5 h-7 px-2.5 rounded-full bg-black/55 backdrop-blur-md text-white text-[12px] font-medium flex items-center gap-1 press-scale"
-                                >
-                                  <Columns2 className="w-3.5 h-3.5" />
-                                  <span>对比原图</span>
-                                </button>
-                              )}
                             </div>
 
-                            {/* Action Bar: Continue Editing / Download / Publish / Save / Retry */}
+                            {/* Action Bar: Continue Editing / Publish / Optional Compare / Download / Save / Retry */}
                             <div className="px-2.5 py-2 flex items-center justify-between gap-1.5 bg-[var(--bg-surface)]">
                               <div className="flex items-center gap-1">
                                 {out.imageUrl && (
@@ -830,7 +854,12 @@ export function CreatePage() {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    openPublishSheet(buildWorkFromOutput(out))
+                                    openPublishSheet(
+                                      buildWorkFromOutput(
+                                        out,
+                                        singleCompareUrl,
+                                      ),
+                                    )
                                   }
                                   className={`h-8 px-2.5 rounded-full text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap press-scale ${
                                     published
@@ -844,6 +873,28 @@ export function CreatePage() {
                               </div>
 
                               <div className="flex items-center gap-0.5">
+                                {singleCompareUrl && out.imageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxState({
+                                        images:
+                                          batchReadyUrls.length > 0
+                                            ? batchReadyUrls
+                                            : [out.imageUrl!],
+                                        index: batchIdx,
+                                        compareOriginalUrl: singleCompareUrl,
+                                        initialCompareMode: true,
+                                        canEditResult: true,
+                                      })
+                                    }
+                                    aria-label="对比参考原图"
+                                    title="对比参考原图"
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--ink-secondary)] hover:bg-[var(--bg-recessed)] hover:text-[var(--ink-primary)] press-scale"
+                                  >
+                                    <Columns2 className="w-4 h-4" />
+                                  </button>
+                                )}
                                 {out.imageUrl && (
                                   <button
                                     type="button"
@@ -861,7 +912,10 @@ export function CreatePage() {
                                     type="button"
                                     onClick={() =>
                                       void saveWorkManually(
-                                        buildWorkFromOutput(out),
+                                        buildWorkFromOutput(
+                                          out,
+                                          singleCompareUrl,
+                                        ),
                                       )
                                     }
                                     aria-label="存至作品集"
@@ -978,10 +1032,22 @@ export function CreatePage() {
       <TabBar />
 
       <ImageLightbox
-        open={Boolean(lightboxUrl)}
-        images={lightboxUrl ? [lightboxUrl] : []}
-        alt="高清大图预览"
-        onClose={() => setLightboxUrl(null)}
+        open={Boolean(lightboxState)}
+        images={lightboxState?.images || []}
+        initialIndex={lightboxState?.index || 0}
+        compareOriginalUrl={lightboxState?.compareOriginalUrl}
+        initialCompareMode={lightboxState?.initialCompareMode}
+        alt="高清成片预览"
+        onClose={() => setLightboxState(null)}
+        secondaryLabel={lightboxState?.canEditResult ? '继续改图' : undefined}
+        onSecondaryAction={
+          lightboxState?.canEditResult
+            ? (currentUrl) => {
+                addRefImage(currentUrl)
+                showToast('已载入参考图槽，可输入修改意见')
+              }
+            : undefined
+        }
       />
     </div>
   )

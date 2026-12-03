@@ -1,10 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Check, ChevronRight, RefreshCw, Smartphone } from 'lucide-react'
 import { ASPECT_RATIOS, IMAGE_QUALITIES } from '@guangxia/shared'
 import { useAppStore } from '../stores/useAppStore'
 
-type OpenPref = null | 'model' | 'ratio' | 'quality'
+type OpenPref = null | 'model' | 'chatModel' | 'ratio' | 'quality'
+
+function formatChatModelName(id: string | undefined): string {
+  if (!id || id === 'auto') return '自动路由'
+  return id
+}
 
 export function SettingsPage() {
   const navigate = useNavigate()
@@ -12,14 +17,22 @@ export function SettingsPage() {
     user,
     groups,
     availableImageModels,
+    availableChatModels,
+    localCacheSizeLabel,
     switchGroup,
     syncDedicatedKey,
     updatePreferences,
     setPwaSheetOpen,
-    showToast,
+    refreshLocalCacheStats,
+    clearLocalMediaCache,
   } = useAppStore()
 
   const [openPref, setOpenPref] = useState<OpenPref>(null)
+  const [confirmClearCache, setConfirmClearCache] = useState(false)
+
+  useEffect(() => {
+    void refreshLocalCacheStats()
+  }, [refreshLocalCacheStats])
   const prefs = user.preferences
   const qualityLabel =
     IMAGE_QUALITIES.find((q) => q.id === prefs.defaultQuality)?.label || '高清'
@@ -144,6 +157,45 @@ export function SettingsPage() {
             <div className="px-4 py-3">
               <button
                 type="button"
+                onClick={() => setOpenPref(openPref === 'chatModel' ? null : 'chatModel')}
+                className="w-full min-h-8 flex items-center justify-between gap-3"
+              >
+                <span className="text-[14px] font-medium text-[var(--ink-primary)] shrink-0">
+                  对话模型
+                </span>
+                <span className="text-[14px] text-[var(--ink-secondary)] flex items-center gap-1 min-w-0">
+                  <span className="truncate max-w-[180px]">
+                    {formatChatModelName(prefs.defaultChatModel)}
+                  </span>
+                  <ChevronRight size={15} className="text-[var(--ink-muted)] shrink-0" />
+                </span>
+              </button>
+              {openPref === 'chatModel' && (
+                <div className="flex flex-wrap gap-2 pt-3 max-h-[210px] overflow-y-auto no-scrollbar">
+                  {availableChatModels.map((m) => {
+                    const current = prefs.defaultChatModel || 'auto'
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => updatePreferences({ defaultChatModel: m })}
+                        className={`h-9 px-3.5 rounded-full text-[12px] font-medium ${
+                          current === m
+                            ? 'bg-[var(--ink-primary)] text-white'
+                            : 'bg-[var(--bg-recessed)] text-[var(--ink-secondary)]'
+                        }`}
+                      >
+                        {formatChatModelName(m)}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="px-4 py-3">
+              <button
+                type="button"
                 onClick={() => setOpenPref(openPref === 'ratio' ? null : 'ratio')}
                 className="w-full min-h-8 flex items-center justify-between"
               >
@@ -247,13 +299,34 @@ export function SettingsPage() {
 
             <button
               type="button"
-              onClick={() => showToast('已清理本地缓存')}
+              onClick={() => {
+                if (!confirmClearCache) {
+                  setConfirmClearCache(true)
+                  window.setTimeout(() => setConfirmClearCache(false), 3000)
+                  return
+                }
+                setConfirmClearCache(false)
+                void clearLocalMediaCache()
+              }}
               className="w-full px-4 py-3.5 flex items-center justify-between gap-2 min-h-12"
             >
-              <span className="text-[14px] font-medium text-[var(--ink-primary)]">清理缓存</span>
-              <span className="flex items-center gap-1 text-[13px] text-[var(--ink-muted)] tabular-nums">
-                <span>18.4 MB</span>
-                <ChevronRight size={16} />
+              <div className="text-left">
+                <p className="text-[14px] font-medium text-[var(--ink-primary)]">
+                  清理本地图片与会话缓存
+                </p>
+                <p className="text-[12px] text-[var(--ink-muted)] mt-0.5">
+                  未发布到广场的本地成片将从浏览器清除
+                </p>
+              </div>
+              <span
+                className={`flex items-center gap-1 text-[13px] tabular-nums shrink-0 ${
+                  confirmClearCache
+                    ? 'px-2.5 py-1 rounded-full bg-[var(--status-danger)] text-white font-semibold'
+                    : 'text-[var(--ink-muted)]'
+                }`}
+              >
+                <span>{confirmClearCache ? '确认清理' : localCacheSizeLabel}</span>
+                {!confirmClearCache && <ChevronRight size={16} />}
               </span>
             </button>
           </div>

@@ -20,18 +20,29 @@ import {
   inferAspectRatioId,
 } from '../lib/imageRatioCache'
 import {
+  clearAllLocalCache,
+  compressAndSaveFileToIndexedDb,
+  getLocalCacheStats,
+  loadLocalSessions,
+  loadLocalWorks,
+  removeLocalSession,
+  removeLocalWork,
+  resolveUrlToBlob,
+  resolveUrlToDataUrl,
+  saveDataUrlToIndexedDb,
+  saveLocalSession,
+  saveLocalWork,
+} from '../lib/localMediaDb'
+import {
   cancelImageTaskApi,
   createImageTaskApi,
-  deleteSessionApi,
-  deleteWorkApi,
   fetchAccountLogsApi,
   fetchAccountSummaryApi,
   fetchAuthSessionApi,
   fetchFavoritesApi,
   fetchInspirationDetailApi,
   fetchInspirationFeedApi,
-  fetchSessionsApi,
-  fetchWorksApi,
+  fetchMyCommunityPostsApi,
   loginApi,
   logoutApi,
   patchProfileApi,
@@ -40,10 +51,7 @@ import {
   redeemCodeApi,
   registerApi,
   restoreCommunityPostApi,
-  restoreSessionApi,
-  restoreWorkApi,
   retryImageOutputApi,
-  saveWorkApi,
   sendVerifyCodeApi,
   setStoredToken,
   streamAssistantChatApi,
@@ -53,7 +61,6 @@ import {
   toggleLikeApi,
   unpublishCommunityPostApi,
   uploadAvatarFileApi,
-  uploadReferenceFileApi,
 } from '../lib/api'
 
 const guestUser: UserProfile = {
@@ -67,6 +74,7 @@ const guestUser: UserProfile = {
   role: 'user',
   preferences: {
     defaultImageModel: 'gpt-image-2.5',
+    defaultChatModel: 'auto',
     defaultRatio: '3:4',
     defaultQuality: 'high',
     defaultCount: 1,
@@ -112,6 +120,7 @@ interface PendingTaskMeta {
   taskId: string
   sessionId: string
   messageId: string
+  singleRefOriginal?: string
 }
 
 const activePollTimers = new Map<string, number>()
@@ -130,6 +139,7 @@ interface AppState {
   groups: Sub2GroupItem[]
   logs: UsageLogRecord[]
   availableImageModels: string[]
+  availableChatModels: string[]
 
   sessions: ChatSessionItem[]
   activeSessionId: string
@@ -140,6 +150,7 @@ interface AppState {
   uploadingRef: boolean
   activeRecipe: ActiveRecipe | null
   imageModel: string
+  chatModel: string
   ratio: AspectRatioId
   count: number
   quality: ImageQualityId
@@ -152,8 +163,11 @@ interface AppState {
   inspirationLoading: boolean
   inspirationHasMore: boolean
   favoritedItemsList: InspirationItem[]
+  myPublishedPosts: InspirationItem[]
   works: WorkItem[]
   ephemeralWorks: WorkItem[]
+  localCacheSizeLabel: string
+  publishingWork: boolean
 
   drawerOpen: boolean
   pwaSheetOpen: boolean
@@ -212,6 +226,7 @@ interface AppState {
   setImageParams: (
     patch: Partial<{
       imageModel: string
+      chatModel: string
       ratio: AspectRatioId
       count: number
       quality: ImageQualityId
@@ -257,6 +272,8 @@ interface AppState {
     showPrompt: boolean
   }) => Promise<void>
   unpublishCommunityPost: (postId: string) => Promise<void>
+  refreshLocalCacheStats: () => Promise<void>
+  clearLocalMediaCache: () => Promise<void>
 }
 
 const initialSession = makeLocalEmptySession('image')
@@ -264,6 +281,13 @@ const initialSession = makeLocalEmptySession('image')
 export const useAppStore = create<AppState>()(
   persist(
     (set, get) => {
+      const currentUserKey = () => {
+        const st = get()
+        return st.loggedIn && st.user.id && st.user.id !== 'guest'
+          ? st.user.id
+          : 'guest'
+      }
+
       const startPollingTask = (meta: PendingTaskMeta) => {
         if (activePollTimers.has(meta.taskId)) return
 
@@ -271,23 +295,32 @@ export const useAppStore = create<AppState>()(
           try {
             const res = await pollImageTaskApi(meta.taskId)
 
-            set((s) => ({
-              sessions: s.sessions.map((sess) =>
-                sess.id === res.sessionId
-                  ? {
-                      ...sess,
-                      coverUrl:
-                        res.outputs.find((o) => o.imageUrl)?.imageUrl ||
-                        sess.coverUrl,
-                      messages: sess.messages.map((m) =>
-                        m.id === res.messageId
-                          ? { ...m, outputs: res.outputs }
-                          : m,
-                      ),
-                    }
-                  : sess,
-              ),
-            }))
+            if (res.status === 'queued' || res.status === 'running') {
+              set((s) => ({
+                sessions: s.sessions.map((sess) =>
+                  sess.id === res.sessionId
+                    ? {
+                        ...sess,
+                        messages: sess.messages.map((m) => {
+                          if (m.id !== res.messageId) return m
+                          const existingById = new Map(
+                            (m.outputs || []).map((o) => [o.id, o]),
+                          )
+                          const mergedOutputs = res.outputs.map((ro) => {
+                            const prev = existingById.get(ro.id)
+                            // Preserve existing local blob:// URLs for non-retrying sibling outputs
+                            if (ro.status !== 'generating' && prev?.imageUrl) {
+                              return prev
+                            }
+                            return ro
+                          })
+                          return { ...m, outputs: mergedOutputs }
+                        }),
+                      }
+                    : sess,
+                ),
+              }))
+            }
 
             if (
               res.status === 'succeeded' ||
@@ -295,41 +328,117 @@ export const useAppStore = create<AppState>()(
               res.status === 'canceled'
             ) {
               activePollTimers.delete(meta.taskId)
-              set((s) => ({
-                pendingTasks: s.pendingTasks.filter(
-                  (t) => t.taskId !== meta.taskId,
-                ),
-                works:
-                  res.works && res.works.length > 0
-                    ? [
-                        ...res.works.filter(
-                          (nw) => !s.works.some((ew) => ew.id === nw.id),
-                        ),
-                        ...s.works,
-                      ]
-                    : s.works,
-                ephemeralWorks:
-                  res.status === 'succeeded' &&
-                  (!res.works || res.works.length === 0)
-                    ? [
-                        ...res.outputs
-                          .filter((o) => o.imageUrl)
-                          .map((o) => ({
-                            id: o.workId || o.id,
-                            imageUrl: o.imageUrl!,
-                            thumbUrl: o.imageUrl!,
-                            originalUrl: o.originalUrl,
-                            prompt: o.prompt || '',
-                            model: o.model || 'gpt-image-2.5',
-                            size: o.size || '3:4',
-                            aspectRatio: 1.25,
-                            publishedPostId: null,
-                            createdAt: '刚刚',
-                          })),
-                        ...s.ephemeralWorks,
-                      ].slice(0, 30)
-                    : s.ephemeralWorks,
-              }))
+              const uKey = currentUserKey()
+
+              // Convert any in-memory data:image/... outputs into IndexedDB binary Blobs
+              const hydratedOutputs = await Promise.all(
+                res.outputs.map(async (o) => {
+                  if (o.imageUrl && o.imageUrl.startsWith('data:image/')) {
+                    const saved = await saveDataUrlToIndexedDb(o.imageUrl)
+                    return {
+                      ...o,
+                      imageUrl: saved.objectUrl,
+                      originalUrl: o.originalUrl || meta.singleRefOriginal,
+                    }
+                  }
+                  return o
+                }),
+              )
+
+              const prevSession = get().sessions.find(
+                (sess) => sess.id === res.sessionId,
+              )
+              const prevMsg = prevSession?.messages.find(
+                (m) => m.id === res.messageId,
+              )
+              const prevOutById = new Map(
+                (prevMsg?.outputs || []).map((o) => [o.id, o]),
+              )
+
+              const finalOutputs = hydratedOutputs.map((ho) => {
+                const prev = prevOutById.get(ho.id)
+                if (!ho.imageUrl && prev?.imageUrl) {
+                  return prev
+                }
+                return ho
+              })
+
+              const newWorkItems: WorkItem[] =
+                res.status === 'succeeded'
+                  ? hydratedOutputs
+                      .filter(
+                        (o) =>
+                          o.status === 'ready' &&
+                          o.imageUrl &&
+                          prevOutById.get(o.id)?.imageUrl !== o.imageUrl,
+                      )
+                      .map((o) => ({
+                        id: o.workId || o.id,
+                        imageUrl: o.imageUrl!,
+                        thumbUrl: o.imageUrl!,
+                        originalUrl: o.originalUrl,
+                        prompt: o.prompt || '',
+                        model: o.model || 'gpt-image-2.5',
+                        size: o.size || '3:4',
+                        aspectRatio: 0.75,
+                        publishedPostId: null,
+                        createdAt: '刚刚',
+                      }))
+                  : []
+
+              const autoSave = get().user.preferences.autoSaveWorks
+              if (autoSave && newWorkItems.length > 0) {
+                await Promise.all(
+                  newWorkItems.map((w) => saveLocalWork(uKey, w)),
+                )
+              }
+
+              let updatedSessionToPersist: ChatSessionItem | null = null
+
+              set((s) => {
+                const nextSessions = s.sessions.map((sess) => {
+                  if (sess.id !== res.sessionId) return sess
+                  const updated: ChatSessionItem = {
+                    ...sess,
+                    coverUrl:
+                      finalOutputs.find((o) => o.imageUrl)?.imageUrl ||
+                      sess.coverUrl,
+                    messages: sess.messages.map((m) =>
+                      m.id === res.messageId
+                        ? { ...m, outputs: finalOutputs }
+                        : m,
+                    ),
+                  }
+                  updatedSessionToPersist = updated
+                  return updated
+                })
+
+                return {
+                  sessions: nextSessions,
+                  pendingTasks: s.pendingTasks.filter(
+                    (t) => t.taskId !== meta.taskId,
+                  ),
+                  works:
+                    autoSave && newWorkItems.length > 0
+                      ? [
+                          ...newWorkItems.filter(
+                            (nw) => !s.works.some((ew) => ew.id === nw.id),
+                          ),
+                          ...s.works,
+                        ]
+                      : s.works,
+                  ephemeralWorks:
+                    !autoSave && newWorkItems.length > 0
+                      ? [...newWorkItems, ...s.ephemeralWorks].slice(0, 30)
+                      : s.ephemeralWorks,
+                }
+              })
+
+              if (updatedSessionToPersist) {
+                await saveLocalSession(uKey, updatedSessionToPersist)
+              }
+              void get().refreshLocalCacheStats()
+
               if (res.status === 'succeeded') {
                 void get().refreshAccountAndLogs()
               } else if (res.errorMessage) {
@@ -337,7 +446,16 @@ export const useAppStore = create<AppState>()(
               }
               return
             }
-          } catch {
+          } catch (err) {
+            if ((err as { status?: number })?.status === 404) {
+              activePollTimers.delete(meta.taskId)
+              set((s) => ({
+                pendingTasks: s.pendingTasks.filter(
+                  (t) => t.taskId !== meta.taskId,
+                ),
+              }))
+              return
+            }
             // Keep polling across transient mobile network blips
           }
 
@@ -366,6 +484,7 @@ export const useAppStore = create<AppState>()(
         ],
         logs: [],
         availableImageModels: ['gpt-image-2.5', 'gpt-image-2', 'gpt-image-1'],
+        availableChatModels: ['auto'],
 
         sessions: [initialSession],
         activeSessionId: initialSession.id,
@@ -376,6 +495,7 @@ export const useAppStore = create<AppState>()(
         uploadingRef: false,
         activeRecipe: null,
         imageModel: 'gpt-image-2.5',
+        chatModel: 'auto',
         ratio: '3:4',
         count: 1,
         quality: 'high',
@@ -388,8 +508,11 @@ export const useAppStore = create<AppState>()(
         inspirationLoading: true,
         inspirationHasMore: true,
         favoritedItemsList: [],
+        myPublishedPosts: [],
         works: [],
         ephemeralWorks: [],
+        localCacheSizeLabel: '0 KB',
+        publishingWork: false,
 
         drawerOpen: false,
         pwaSheetOpen: false,
@@ -421,7 +544,13 @@ export const useAppStore = create<AppState>()(
                   sess.availableImageModels.length > 0
                     ? sess.availableImageModels
                     : get().availableImageModels,
+                availableChatModels:
+                  sess.availableChatModels &&
+                  sess.availableChatModels.length > 0
+                    ? sess.availableChatModels
+                    : get().availableChatModels,
                 imageModel: prefs.defaultImageModel || get().imageModel,
+                chatModel: prefs.defaultChatModel || get().chatModel,
                 ratio: prefs.defaultRatio || get().ratio,
                 quality: prefs.defaultQuality || get().quality,
                 count: prefs.defaultCount || get().count,
@@ -436,51 +565,71 @@ export const useAppStore = create<AppState>()(
                 user: guestUser,
                 account: guestAccount,
                 works: [],
+                myPublishedPosts: [],
                 logs: [],
                 favoritedItemsList: [],
               })
+              void get().refreshLocalCacheStats()
             }
           } catch {
             set({ bootstrapped: true })
+            void get().refreshLocalCacheStats()
           }
         },
 
         hydrateAuthenticatedData: async () => {
-          const [sessRes, worksRes, favRes] = await Promise.all([
-            fetchSessionsApi().catch(() => ({ sessions: [] })),
-            fetchWorksApi().catch(() => ({ works: [] })),
-            fetchFavoritesApi().catch(() => ({ items: [] })),
-          ])
+          const uKey = currentUserKey()
+          const [localSessions, localWorks, myCommRes, favRes] =
+            await Promise.all([
+              loadLocalSessions(uKey),
+              loadLocalWorks(uKey),
+              fetchMyCommunityPostsApi().catch(() => ({
+                items: [] as InspirationItem[],
+                publishedByWorkId: {} as Record<string, string>,
+              })),
+              fetchFavoritesApi().catch(() => ({ items: [] })),
+            ])
+
+          const publishedMap = myCommRes.publishedByWorkId || {}
+          const syncedWorks = localWorks.map((w) => {
+            const postId = publishedMap[w.id] ?? null
+            if ((w.publishedPostId || null) !== postId) {
+              const nextWork = { ...w, publishedPostId: postId }
+              void saveLocalWork(uKey, nextWork)
+              return nextWork
+            }
+            return w
+          })
 
           set((s) => {
-            const nonEmptyRemote = sessRes.sessions.filter(
-              (sess) => sess.messageCount > 0 || sess.messages.length > 0,
-            )
             const currentActive = s.sessions.find(
               (it) => it.id === s.activeSessionId,
             )
             const hasActiveMessages = Boolean(
               currentActive && currentActive.messages.length > 0,
             )
-            const remoteIds = new Set(nonEmptyRemote.map((r) => r.id))
-            const localWithMessages = s.sessions.filter(
-              (it) => it.messages.length > 0 && !remoteIds.has(it.id),
+            const storedIds = new Set(localSessions.map((r) => r.id))
+            const unsavedInMemory = s.sessions.filter(
+              (it) => it.messages.length > 0 && !storedIds.has(it.id),
             )
             const emptyHead = makeLocalEmptySession('image')
             const loadedSessions = [
               emptyHead,
-              ...localWithMessages,
-              ...nonEmptyRemote,
+              ...unsavedInMemory,
+              ...localSessions,
             ]
             return {
               sessions: loadedSessions,
               activeSessionId: hasActiveMessages
                 ? s.activeSessionId
                 : emptyHead.id,
-              works: worksRes.works,
+              works: syncedWorks,
+              myPublishedPosts: myCommRes.items,
               favoritedItemsList: favRes.items,
             }
           })
+
+          void get().refreshLocalCacheStats()
 
           // Fetch remote billing logs & inspiration refresh non-blockingly
           void Promise.all([
@@ -563,6 +712,11 @@ export const useAppStore = create<AppState>()(
                 res.availableImageModels && res.availableImageModels.length > 0
                   ? res.availableImageModels
                   : get().availableImageModels,
+              availableChatModels:
+                res.availableChatModels && res.availableChatModels.length > 0
+                  ? res.availableChatModels
+                  : get().availableChatModels,
+              chatModel: res.user.preferences.defaultChatModel || get().chatModel,
             })
             await get().hydrateAuthenticatedData()
             return { ok: true }
@@ -599,6 +753,7 @@ export const useAppStore = create<AppState>()(
             sessions: [fresh],
             activeSessionId: fresh.id,
             works: [],
+            myPublishedPosts: [],
             logs: [],
             favoritedItemsList: [],
             pendingTasks: [],
@@ -635,6 +790,7 @@ export const useAppStore = create<AppState>()(
               preferences: { ...s.user.preferences, ...patch },
             },
             imageModel: patch.defaultImageModel ?? s.imageModel,
+            chatModel: patch.defaultChatModel ?? s.chatModel,
             ratio: patch.defaultRatio ?? s.ratio,
             quality: patch.defaultQuality ?? s.quality,
             count: patch.defaultCount ?? s.count,
@@ -652,20 +808,31 @@ export const useAppStore = create<AppState>()(
           if (!get().requireLogin('请先登录后切换创作线路')) return
           try {
             const res = await switchGroupApi(groupId)
-            set((s) => ({
-              user: res.user,
-              groups: res.groups.length > 0 ? res.groups : s.groups,
-              availableImageModels:
-                res.availableImageModels.length > 0
-                  ? res.availableImageModels
-                  : s.availableImageModels,
-              account: {
-                ...s.account,
-                groupId: res.user.boundGroupId,
-                groupName: res.user.boundGroupName,
-                allowsImage: res.user.boundGroupAllowsImage,
-              },
-            }))
+            const nextChatList =
+              res.availableChatModels && res.availableChatModels.length > 0
+                ? res.availableChatModels
+                : ['auto']
+            set((s) => {
+              const validChat = nextChatList.includes(s.chatModel)
+                ? s.chatModel
+                : nextChatList[0] || 'auto'
+              return {
+                user: res.user,
+                groups: res.groups.length > 0 ? res.groups : s.groups,
+                availableImageModels:
+                  res.availableImageModels.length > 0
+                    ? res.availableImageModels
+                    : s.availableImageModels,
+                availableChatModels: nextChatList,
+                chatModel: validChat,
+                account: {
+                  ...s.account,
+                  groupId: res.user.boundGroupId,
+                  groupName: res.user.boundGroupName,
+                  allowsImage: res.user.boundGroupAllowsImage,
+                },
+              }
+            })
             get().showToast(
               res.user.boundGroupAllowsImage
                 ? `已切换至「${res.user.boundGroupName}」`
@@ -688,6 +855,10 @@ export const useAppStore = create<AppState>()(
                 res.availableImageModels.length > 0
                   ? res.availableImageModels
                   : s.availableImageModels,
+              availableChatModels:
+                res.availableChatModels && res.availableChatModels.length > 0
+                  ? res.availableChatModels
+                  : s.availableChatModels,
               account: {
                 ...s.account,
                 groupId: res.user.boundGroupId,
@@ -764,29 +935,16 @@ export const useAppStore = create<AppState>()(
           const list = Array.from(files).slice(0, 4 - get().refImages.length)
           if (list.length === 0) return
 
-          if (!get().loggedIn) {
-            // Read locally as data URL so preview works even before login
-            list.forEach((file) => {
-              const reader = new FileReader()
-              reader.onload = () => {
-                if (typeof reader.result === 'string') {
-                  get().addRefImage(reader.result)
-                }
-              }
-              reader.readAsDataURL(file)
-            })
-            return
-          }
-
           set({ uploadingRef: true })
           try {
             for (const file of list) {
-              const uploaded = await uploadReferenceFileApi(file)
-              get().addRefImage(uploaded.url)
+              const saved = await compressAndSaveFileToIndexedDb(file)
+              get().addRefImage(saved.objectUrl)
             }
+            void get().refreshLocalCacheStats()
           } catch (err) {
             get().showToast(
-              (err as Error).message || '参考图上传失败',
+              (err as Error).message || '读取参考图失败',
               'danger',
             )
           } finally {
@@ -895,6 +1053,7 @@ export const useAppStore = create<AppState>()(
           const deleted = prev.find((s) => s.id === id)
           const remaining = prev.filter((s) => s.id !== id)
           const prevActive = get().activeSessionId
+          const uKey = currentUserKey()
 
           if (remaining.length === 0) {
             const fresh = makeLocalEmptySession('image')
@@ -906,19 +1065,14 @@ export const useAppStore = create<AppState>()(
             })
           }
 
-          const isRemote = !id.startsWith('local-')
-          if (isRemote && get().loggedIn) {
-            void deleteSessionApi(id).catch(() => {})
-          }
+          void removeLocalSession(id)
 
           if (deleted) {
             get().showToast('已删除会话', 'default', {
               label: '撤销',
               action: () => {
                 set({ sessions: prev, activeSessionId: prevActive })
-                if (isRemote && get().loggedIn) {
-                  void restoreSessionApi(id).catch(() => {})
-                }
+                void saveLocalSession(uKey, deleted)
               },
             })
           }
@@ -971,15 +1125,21 @@ export const useAppStore = create<AppState>()(
             activeRecipe: session.kind === 'image' ? null : s.activeRecipe,
           }))
 
+          const uKey = currentUserKey()
+
           if (session.kind === 'image') {
             try {
+              const encodedRefs = await Promise.all(
+                refs.map((u) => resolveUrlToDataUrl(u)),
+              )
+
               const created = await createImageTaskApi({
                 sessionId: session.id.startsWith('local-')
                   ? undefined
                   : session.id,
                 prompt: combinedPrompt || displayUserText,
                 displayText: displayUserText,
-                refImages: refs,
+                refImages: encodedRefs.filter(Boolean),
                 model: state.imageModel,
                 ratio: state.ratio,
                 count: state.count,
@@ -987,11 +1147,21 @@ export const useAppStore = create<AppState>()(
                 recipeSourceId: recipe?.id,
               })
 
+              const singleRefOriginal =
+                refs.length === 1 ? refs[0] : undefined
+              const localUserMessage: ChatMessageItem = {
+                ...created.userMessage,
+                refImages: refs.length > 0 ? refs : undefined,
+              }
+
               const taskMeta: PendingTaskMeta = {
                 taskId: created.taskId,
                 sessionId: created.sessionId,
                 messageId: created.assistantMessage.id,
+                singleRefOriginal,
               }
+
+              let initialSessionSnapshot: ChatSessionItem | null = null
 
               set((s) => ({
                 activeSessionId:
@@ -999,37 +1169,53 @@ export const useAppStore = create<AppState>()(
                     ? created.sessionId
                     : s.activeSessionId,
                 pendingTasks: [...s.pendingTasks, taskMeta],
-                sessions: s.sessions.map((it) =>
-                  it.id === session.id || it.id === created.sessionId
-                    ? {
-                        ...it,
-                        id: created.sessionId,
-                        title: created.sessionTitle || it.title,
-                        messageCount: it.messages.length + 2,
-                        updatedAt: '刚刚',
-                        messages: [
-                          ...it.messages,
-                          created.userMessage,
-                          created.assistantMessage,
-                        ],
-                      }
-                    : it,
-                ),
+                sessions: s.sessions.map((it) => {
+                  if (it.id !== session.id && it.id !== created.sessionId) {
+                    return it
+                  }
+                  const updated: ChatSessionItem = {
+                    ...it,
+                    id: created.sessionId,
+                    title: created.sessionTitle || it.title,
+                    messageCount: it.messages.length + 2,
+                    updatedAt: '刚刚',
+                    messages: [
+                      ...it.messages,
+                      localUserMessage,
+                      created.assistantMessage,
+                    ],
+                  }
+                  initialSessionSnapshot = updated
+                  return updated
+                }),
               }))
+
+              if (initialSessionSnapshot) {
+                void saveLocalSession(uKey, initialSessionSnapshot)
+              }
 
               startPollingTask(taskMeta)
             } catch (err) {
               // Restore draft on request error
-              set({ draft: rawText, refImages: refs, activeRecipe: recipe })
+              set({
+                draft: rawText,
+                imageDraft: rawText,
+                refImages: refs,
+                activeRecipe: recipe,
+              })
               get().showToast(
                 (err as Error).message || '提交生图任务失败',
                 'danger',
               )
             }
           } else {
-            // Assistant streaming SSE
+            // Assistant streaming SSE (in-memory backend + local IndexedDB session persistence)
             const tempUserId = `temp-u-${Date.now()}`
             const tempAsstId = `temp-a-${Date.now() + 1}`
+            const priorHistory = session.messages.map((m) => ({
+              role: m.role,
+              text: m.text,
+            }))
             const optimisticUser: ChatMessageItem = {
               id: tempUserId,
               role: 'user',
@@ -1067,18 +1253,28 @@ export const useAppStore = create<AppState>()(
             let resolvedAsstId = tempAsstId
 
             try {
+              const encodedRefs = await Promise.all(
+                refs.map((u) => resolveUrlToDataUrl(u)),
+              )
+
               await streamAssistantChatApi(
                 {
                   sessionId: session.id.startsWith('local-')
                     ? undefined
                     : session.id,
                   text: displayUserText,
-                  refImages: refs,
+                  refImages: encodedRefs.filter(Boolean),
+                  history: priorHistory,
+                  model: state.chatModel,
                 },
                 {
                   onMeta: (meta) => {
                     resolvedSessionId = meta.sessionId
                     resolvedAsstId = meta.assistantMessage.id
+                    const localUserMsg: ChatMessageItem = {
+                      ...meta.userMessage,
+                      refImages: refs.length > 0 ? refs : undefined,
+                    }
                     set((s) => ({
                       activeSessionId:
                         s.activeSessionId === session.id
@@ -1092,7 +1288,7 @@ export const useAppStore = create<AppState>()(
                               title: meta.sessionTitle || it.title,
                               messages: it.messages.map((m) =>
                                 m.id === tempUserId
-                                  ? meta.userMessage
+                                  ? localUserMsg
                                   : m.id === tempAsstId
                                     ? meta.assistantMessage
                                     : m,
@@ -1130,23 +1326,28 @@ export const useAppStore = create<AppState>()(
                     }))
                   },
                   onDone: (done) => {
+                    let completedSession: ChatSessionItem | null = null
                     set((s) => ({
                       assistantStreaming: false,
                       generatingRecipeMessageId: null,
-                      sessions: s.sessions.map((it) =>
-                        it.id === done.sessionId
-                          ? {
-                              ...it,
-                              messages: it.messages.map((m) =>
-                                m.id === done.message.id ||
-                                m.id === resolvedAsstId
-                                  ? done.message
-                                  : m,
-                              ),
-                            }
-                          : it,
-                      ),
+                      sessions: s.sessions.map((it) => {
+                        if (it.id !== done.sessionId) return it
+                        const updated: ChatSessionItem = {
+                          ...it,
+                          messages: it.messages.map((m) =>
+                            m.id === done.message.id ||
+                            m.id === resolvedAsstId
+                              ? done.message
+                              : m,
+                          ),
+                        }
+                        completedSession = updated
+                        return updated
+                      }),
                     }))
+                    if (completedSession) {
+                      void saveLocalSession(uKey, completedSession)
+                    }
                     void get().refreshAccountAndLogs()
                   },
                   onError: (err) => {
@@ -1216,28 +1417,78 @@ export const useAppStore = create<AppState>()(
 
         retryOutput: async (sessionId, messageId, outputId) => {
           if (!get().requireLogin()) return
+          const state = get()
+          const sess = state.sessions.find((it) => it.id === sessionId)
+          const msgIdx =
+            sess?.messages.findIndex((m) => m.id === messageId) ?? -1
+          const msg = msgIdx >= 0 ? sess?.messages[msgIdx] : undefined
+          const targetOut = msg?.outputs?.find((o) => o.id === outputId)
+          const prevUserMsg =
+            msgIdx > 0 && sess?.messages[msgIdx - 1]?.role === 'user'
+              ? sess.messages[msgIdx - 1]
+              : undefined
+          const localRefs =
+            prevUserMsg?.refImages && prevUserMsg.refImages.length > 0
+              ? prevUserMsg.refImages
+              : targetOut?.originalUrl
+                ? [targetOut.originalUrl]
+                : []
+
           try {
+            const encodedRefs = await Promise.all(
+              localRefs.map((u) => resolveUrlToDataUrl(u)),
+            )
+            const lightweightOutputs = (msg?.outputs || []).map((o) => ({
+              ...o,
+              imageUrl: undefined,
+              originalUrl: undefined,
+            }))
+
             const res = await retryImageOutputApi({
               sessionId,
               messageId,
               outputId,
+              prompt: targetOut?.prompt || prevUserMsg?.text || '高清质感影像创作',
+              model: targetOut?.model || state.imageModel,
+              ratio: (targetOut?.size as AspectRatioId) || state.ratio,
+              quality: state.quality,
+              refImages: encodedRefs.filter(Boolean),
+              currentOutputs: lightweightOutputs,
             })
+
             const taskMeta: PendingTaskMeta = {
               taskId: res.taskId,
               sessionId,
               messageId,
+              singleRefOriginal:
+                localRefs.length === 1 ? localRefs[0] : undefined,
             }
             set((s) => ({
               pendingTasks: [...s.pendingTasks, taskMeta],
-              sessions: s.sessions.map((sess) =>
-                sess.id === sessionId
+              sessions: s.sessions.map((it) =>
+                it.id === sessionId
                   ? {
-                      ...sess,
-                      messages: sess.messages.map((m) =>
-                        m.id === messageId ? { ...m, outputs: res.outputs } : m,
+                      ...it,
+                      messages: it.messages.map((m) =>
+                        m.id === messageId
+                          ? {
+                              ...m,
+                              outputs: (m.outputs || res.outputs).map((o) =>
+                                o.id === outputId
+                                  ? {
+                                      ...o,
+                                      status: 'generating' as const,
+                                      progress: 22,
+                                      stageText: '重新显影中…',
+                                      errorMessage: undefined,
+                                    }
+                                  : o,
+                              ),
+                            }
+                          : m,
                       ),
                     }
-                  : sess,
+                  : it,
               ),
             }))
             startPollingTask(taskMeta)
@@ -1412,20 +1663,17 @@ export const useAppStore = create<AppState>()(
         },
 
         saveWorkManually: async (work) => {
-          if (!get().requireLogin('请先登录后保存作品')) return
           if (get().works.some((w) => w.id === work.id)) {
             get().showToast('已在个人作品集中', 'default')
             return
           }
-          try {
-            const res = await saveWorkApi(work)
-            set((s) => ({
-              works: [res.work, ...s.works],
-            }))
-            get().showToast('已存入个人作品集', 'success')
-          } catch (err) {
-            get().showToast((err as Error).message || '保存失败', 'danger')
-          }
+          const uKey = currentUserKey()
+          await saveLocalWork(uKey, work)
+          set((s) => ({
+            works: [work, ...s.works],
+          }))
+          void get().refreshLocalCacheStats()
+          get().showToast('已存入本地作品集', 'success')
         },
 
         toggleLikeItem: async (id) => {
@@ -1497,26 +1745,41 @@ export const useAppStore = create<AppState>()(
         deleteWork: async (workId) => {
           const prevWorks = get().works
           const prevItems = get().inspirationItems
+          const prevMyPub = get().myPublishedPosts
           const removed = prevWorks.find((w) => w.id === workId)
           if (!removed) return
+          const uKey = currentUserKey()
 
           set({
             works: prevWorks.filter((w) => w.id !== workId),
+            myPublishedPosts: removed.publishedPostId
+              ? prevMyPub.filter((i) => i.id !== removed.publishedPostId)
+              : prevMyPub,
             inspirationItems: removed.publishedPostId
               ? prevItems.filter((i) => i.id !== removed.publishedPostId)
               : prevItems,
           })
 
-          if (get().loggedIn) {
-            void deleteWorkApi(workId).catch(() => {})
+          await removeLocalWork(workId)
+          if (removed.publishedPostId && get().loggedIn) {
+            void unpublishCommunityPostApi(removed.publishedPostId).catch(
+              () => {},
+            )
           }
 
           get().showToast('已删除作品', 'default', {
             label: '撤销',
             action: () => {
-              set({ works: prevWorks, inspirationItems: prevItems })
-              if (get().loggedIn) {
-                void restoreWorkApi(workId).catch(() => {})
+              set({
+                works: prevWorks,
+                myPublishedPosts: prevMyPub,
+                inspirationItems: prevItems,
+              })
+              void saveLocalWork(uKey, removed)
+              if (removed.publishedPostId && get().loggedIn) {
+                void restoreCommunityPostApi(removed.publishedPostId).catch(
+                  () => {},
+                )
               }
             },
           })
@@ -1531,98 +1794,205 @@ export const useAppStore = create<AppState>()(
           showPrompt,
         }) => {
           if (!get().requireLogin('请先登录后发布到灵感广场')) return
+          if (get().publishingWork) return
+          set({ publishingWork: true })
           try {
-            const res = await publishCommunityPostApi({
-              workId: work.id,
-              imageUrl: work.imageUrl,
-              thumbUrl: work.thumbUrl,
-              prompt: work.prompt,
-              model: work.model,
-              size: work.size,
-              aspectRatio: work.aspectRatio,
-              requiresImage: Boolean(work.originalUrl),
-              title,
-              description,
-              category,
-              tags,
-              showPrompt,
+            const uKey = currentUserKey()
+            const blob = await resolveUrlToBlob(work.imageUrl)
+            const ext =
+              blob.type === 'image/png'
+                ? 'png'
+                : blob.type === 'image/jpeg'
+                  ? 'jpg'
+                  : 'webp'
+            const form = new FormData()
+            form.append(
+              'file',
+              new File([blob], `guangxia-square.${ext}`, {
+                type: blob.type || 'image/webp',
+              }),
+            )
+            form.append('workId', work.id)
+            form.append('title', title)
+            form.append('description', description)
+            form.append('category', category)
+            form.append('tags', JSON.stringify(tags))
+            form.append('prompt', work.prompt || '')
+            form.append('model', work.model || 'gpt-image-2.5')
+            form.append('size', work.size || '3:4')
+            form.append('requiresImage', String(Boolean(work.originalUrl)))
+            form.append('showPrompt', String(showPrompt))
+
+            const res = await publishCommunityPostApi(form)
+            const updatedWork: WorkItem = {
+              ...work,
+              id: res.workId || work.id,
+              publishedPostId: res.post.id,
+            }
+            await saveLocalWork(uKey, updatedWork)
+
+            const affectedSessions: ChatSessionItem[] = []
+
+            set((s) => {
+              const nextSessions = s.sessions.map((sess) => {
+                let touched = false
+                const nextMessages = sess.messages.map((m) => {
+                  if (!m.outputs) return m
+                  const nextOutputs = m.outputs.map((o) => {
+                    if (o.workId === work.id || o.id === work.id) {
+                      touched = true
+                      return {
+                        ...o,
+                        workId: updatedWork.id,
+                        publishedPostId: res.post.id,
+                      }
+                    }
+                    return o
+                  })
+                  return touched ? { ...m, outputs: nextOutputs } : m
+                })
+                if (touched) {
+                  const nextSess = { ...sess, messages: nextMessages }
+                  affectedSessions.push(nextSess)
+                  return nextSess
+                }
+                return sess
+              })
+
+              return {
+                publishWorkTarget: null,
+                myPublishedPosts: [
+                  res.post,
+                  ...s.myPublishedPosts.filter((i) => i.id !== res.post.id),
+                ],
+                inspirationItems: [
+                  res.post,
+                  ...s.inspirationItems.filter((i) => i.id !== res.post.id),
+                ],
+                works: s.works.some(
+                  (w) => w.id === work.id || w.id === updatedWork.id,
+                )
+                  ? s.works.map((w) =>
+                      w.id === work.id || w.id === updatedWork.id
+                        ? updatedWork
+                        : w,
+                    )
+                  : [updatedWork, ...s.works],
+                sessions: nextSessions,
+              }
             })
 
-            set((s) => ({
-              publishWorkTarget: null,
-              inspirationItems: [
-                res.post,
-                ...s.inspirationItems.filter((i) => i.id !== res.post.id),
-              ],
-              works: s.works.some((w) => w.id === res.workId)
-                ? s.works.map((w) =>
-                    w.id === res.workId
-                      ? { ...w, publishedPostId: res.post.id }
-                      : w,
-                  )
-                : [
-                    {
-                      ...work,
-                      id: res.workId,
-                      publishedPostId: res.post.id,
-                    },
-                    ...s.works,
-                  ],
-              sessions: s.sessions.map((sess) => ({
-                ...sess,
-                messages: sess.messages.map((m) => ({
-                  ...m,
-                  outputs: m.outputs?.map((o) =>
-                    o.workId === work.id || o.id === work.id
-                      ? { ...o, workId: res.workId, publishedPostId: res.post.id }
-                      : o,
-                  ),
-                })),
-              })),
-            }))
+            for (const sess of affectedSessions) {
+              void saveLocalSession(uKey, sess)
+            }
 
             get().showToast('作品已发布到灵感广场', 'success')
           } catch (err) {
             get().showToast((err as Error).message || '发布失败', 'danger')
+          } finally {
+            set({ publishingWork: false })
           }
         },
 
         unpublishCommunityPost: async (postId) => {
           if (!get().requireLogin()) return
           const prevItems = get().inspirationItems
+          const prevMyPub = get().myPublishedPosts
           const prevWorks = get().works
+          const uKey = currentUserKey()
+          const matchedWorks = prevWorks.filter(
+            (w) => w.publishedPostId === postId,
+          )
+          const affectedSessions: ChatSessionItem[] = []
 
-          set((s) => ({
-            inspirationItems: s.inspirationItems.filter((i) => i.id !== postId),
-            works: s.works.map((w) =>
-              w.publishedPostId === postId ? { ...w, publishedPostId: null } : w,
-            ),
-            sessions: s.sessions.map((sess) => ({
-              ...sess,
-              messages: sess.messages.map((m) => ({
-                ...m,
-                outputs: m.outputs?.map((o) =>
-                  o.publishedPostId === postId
-                    ? { ...o, publishedPostId: null }
-                    : o,
-                ),
-              })),
-            })),
-          }))
+          set((s) => {
+            const nextSessions = s.sessions.map((sess) => {
+              let touched = false
+              const nextMessages = sess.messages.map((m) => {
+                if (!m.outputs) return m
+                const nextOutputs = m.outputs.map((o) => {
+                  if (o.publishedPostId === postId) {
+                    touched = true
+                    return { ...o, publishedPostId: null }
+                  }
+                  return o
+                })
+                return touched ? { ...m, outputs: nextOutputs } : m
+              })
+              if (touched) {
+                const nextSess = { ...sess, messages: nextMessages }
+                affectedSessions.push(nextSess)
+                return nextSess
+              }
+              return sess
+            })
+
+            return {
+              myPublishedPosts: s.myPublishedPosts.filter(
+                (i) => i.id !== postId,
+              ),
+              inspirationItems: s.inspirationItems.filter(
+                (i) => i.id !== postId,
+              ),
+              works: s.works.map((w) =>
+                w.publishedPostId === postId
+                  ? { ...w, publishedPostId: null }
+                  : w,
+              ),
+              sessions: nextSessions,
+            }
+          })
 
           try {
             await unpublishCommunityPostApi(postId)
+            for (const w of matchedWorks) {
+              void saveLocalWork(uKey, { ...w, publishedPostId: null })
+            }
+            for (const sess of affectedSessions) {
+              void saveLocalSession(uKey, sess)
+            }
             get().showToast('已从灵感广场下架', 'default', {
               label: '撤销',
               action: () => {
-                set({ inspirationItems: prevItems, works: prevWorks })
+                set({
+                  myPublishedPosts: prevMyPub,
+                  inspirationItems: prevItems,
+                  works: prevWorks,
+                })
+                for (const w of matchedWorks) {
+                  void saveLocalWork(uKey, w)
+                }
                 void restoreCommunityPostApi(postId).catch(() => {})
               },
             })
           } catch (err) {
-            set({ inspirationItems: prevItems, works: prevWorks })
+            set({
+              myPublishedPosts: prevMyPub,
+              inspirationItems: prevItems,
+              works: prevWorks,
+            })
             get().showToast((err as Error).message || '下架失败', 'danger')
           }
+        },
+
+        refreshLocalCacheStats: async () => {
+          const stats = await getLocalCacheStats()
+          set({ localCacheSizeLabel: stats.formattedSize })
+        },
+
+        clearLocalMediaCache: async () => {
+          const uKey = currentUserKey()
+          await clearAllLocalCache(uKey)
+          const fresh = makeLocalEmptySession('image')
+          set({
+            works: [],
+            ephemeralWorks: [],
+            sessions: [fresh],
+            activeSessionId: fresh.id,
+            refImages: [],
+            localCacheSizeLabel: '0 KB',
+          })
+          get().showToast('已清理本地浏览器缓存', 'success')
         },
       }
     },
@@ -1630,6 +2000,7 @@ export const useAppStore = create<AppState>()(
       name: 'guangxia-studio-v4',
       partialize: (state) => ({
         imageModel: state.imageModel,
+        chatModel: state.chatModel,
         ratio: state.ratio,
         count: state.count,
         quality: state.quality,

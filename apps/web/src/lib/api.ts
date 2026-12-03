@@ -122,6 +122,7 @@ export function loginApi(email: string, password: string) {
     account: AccountSummary
     groups: Sub2GroupItem[]
     availableImageModels?: string[]
+    availableChatModels?: string[]
   }>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
@@ -151,6 +152,7 @@ export function fetchAuthSessionApi() {
     account?: AccountSummary
     groups?: Sub2GroupItem[]
     availableImageModels?: string[]
+    availableChatModels?: string[]
   }>('/api/auth/session')
 }
 
@@ -211,6 +213,7 @@ export function switchGroupApi(groupId: number) {
     user: UserProfile
     groups: Sub2GroupItem[]
     availableImageModels: string[]
+    availableChatModels?: string[]
   }>('/api/config/group', {
     method: 'PUT',
     body: JSON.stringify({ groupId }),
@@ -222,6 +225,7 @@ export function syncDedicatedKeyApi() {
     user: UserProfile
     groups: Sub2GroupItem[]
     availableImageModels: string[]
+    availableChatModels?: string[]
   }>('/api/config/sync-key', {
     method: 'POST',
   })
@@ -312,6 +316,12 @@ export function retryImageOutputApi(payload: {
   sessionId: string
   messageId: string
   outputId: string
+  prompt?: string
+  model?: string
+  ratio?: AspectRatioId
+  quality?: ImageQualityId
+  refImages?: string[]
+  currentOutputs?: GeneratedOutput[]
 }) {
   return apiFetch<{
     taskId: string
@@ -328,6 +338,11 @@ export async function streamAssistantChatApi(
     sessionId?: string
     text: string
     refImages?: string[]
+    history?: Array<{
+      role: 'user' | 'assistant'
+      text: string
+    }>
+    model?: string
   },
   handlers: {
     onMeta: (meta: {
@@ -487,26 +502,19 @@ export function restoreWorkApi(workId: string) {
   )
 }
 
-export function publishCommunityPostApi(input: {
-  workId?: string
-  imageUrl?: string
-  thumbUrl?: string
-  prompt?: string
-  model?: string
-  size?: string
-  aspectRatio?: number
-  requiresImage?: boolean
-  title: string
-  description: string
-  category: Exclude<TemplateCategoryId, 'all' | 'community'>
-  tags: string[]
-  showPrompt: boolean
-}) {
+export function fetchMyCommunityPostsApi() {
+  return apiFetch<{
+    items: InspirationItem[]
+    publishedByWorkId: Record<string, string>
+  }>('/api/community/mine')
+}
+
+export function publishCommunityPostApi(form: FormData) {
   return apiFetch<{ post: InspirationItem; workId: string }>(
     '/api/community/posts',
     {
       method: 'POST',
-      body: JSON.stringify(input),
+      body: form,
     },
   )
 }

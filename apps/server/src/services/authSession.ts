@@ -52,6 +52,7 @@ export function hashSessionToken(rawToken: string): string {
 export function serializeUserProfile(row: UserRow): UserProfile {
   const defaultPrefs: UserPreferences = {
     defaultImageModel: CONFIG.sub2apiDefaultImageModel,
+    defaultChatModel: CONFIG.sub2apiDefaultChatModel,
     defaultRatio: '3:4',
     defaultQuality: 'high',
     defaultCount: 1,

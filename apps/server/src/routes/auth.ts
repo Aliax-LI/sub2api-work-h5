@@ -12,7 +12,7 @@ import {
 import {
   fetchSub2Groups,
   getPublicSettings,
-  listSub2ImageModels,
+  listSub2AvailableModels,
   loginSub2User,
   registerSub2User,
   sendVerifyCode,
@@ -20,6 +20,17 @@ import {
 } from '../services/sub2api.js'
 
 export const authRoutes = new Hono<{ Variables: AppVariables }>()
+
+const sessionMetaCache = new Map<
+  string,
+  {
+    account: Awaited<ReturnType<typeof buildAccountSummary>>
+    groups: Awaited<ReturnType<typeof fetchSub2Groups>>
+    imageModels: string[]
+    chatModels: string[]
+    updatedAt: number
+  }
+>()
 
 function writeSessionCookie(c: Parameters<typeof setCookie>[0], rawToken: string) {
   setCookie(c, CONFIG.sessionCookieName, rawToken, {
@@ -81,16 +92,20 @@ authRoutes.post('/login', async (c) => {
     const established = await establishSessionFromSub2Auth({ auth: sub2Auth, email })
     writeSessionCookie(c, established.rawToken)
 
-    const models = await listSub2ImageModels(
+    const modelLists = await listSub2AvailableModels(
       established.apiKey,
-    ).catch(() => [CONFIG.sub2apiDefaultImageModel])
+    ).catch(() => ({
+      imageModels: [CONFIG.sub2apiDefaultImageModel],
+      chatModels: [CONFIG.sub2apiDefaultChatModel],
+    }))
 
     return c.json({
       token: established.rawToken,
       user: established.user,
       account: established.account,
       groups: established.groups,
-      availableImageModels: models,
+      availableImageModels: modelLists.imageModels,
+      availableChatModels: modelLists.chatModels,
     })
   } catch (err) {
     const status =
@@ -139,21 +154,49 @@ authRoutes.get('/session', optionalAuth, async (c) => {
     return c.json({ loggedIn: false })
   }
 
+  const cached = sessionMetaCache.get(userRow.id)
+  if (cached && Date.now() - cached.updatedAt < 60_000) {
+    return c.json({
+      loggedIn: true,
+      user: serializeUserProfile(userRow),
+      account: cached.account,
+      groups: cached.groups,
+      availableImageModels: cached.imageModels,
+      availableChatModels: cached.chatModels,
+    })
+  }
+
   try {
-    const [account, groups, models] = await Promise.all([
-      buildAccountSummary(userRow, session),
-      withSub2AccessToken(session, (tk) => fetchSub2Groups(tk)).catch(() => []),
-      userRow.bound_api_key
-        ? listSub2ImageModels(userRow.bound_api_key)
-        : Promise.resolve([CONFIG.sub2apiDefaultImageModel]),
-    ])
+    // Reuse a single warm TLS keep-alive connection instead of 4 parallel handshakes
+    const account = await buildAccountSummary(userRow, session)
+    const groups = await withSub2AccessToken(session, (tk) =>
+      fetchSub2Groups(tk),
+    ).catch(() => cached?.groups || [])
+    const modelLists = userRow.bound_api_key
+      ? await listSub2AvailableModels(userRow.bound_api_key).catch(() => ({
+          imageModels: cached?.imageModels || [CONFIG.sub2apiDefaultImageModel],
+          chatModels: cached?.chatModels || [CONFIG.sub2apiDefaultChatModel],
+        }))
+      : {
+          imageModels: [CONFIG.sub2apiDefaultImageModel],
+          chatModels: [CONFIG.sub2apiDefaultChatModel],
+        }
+
+    sessionMetaCache.set(userRow.id, {
+      account,
+      groups,
+      imageModels: modelLists.imageModels,
+      chatModels: modelLists.chatModels,
+      updatedAt: Date.now(),
+    })
 
     return c.json({
       loggedIn: true,
       user: serializeUserProfile(userRow),
       account,
       groups,
-      availableImageModels: models,
+      availableImageModels: modelLists.imageModels,
+      availableChatModels: modelLists.chatModels,
     })
   } catch (err) {
     if (err instanceof Sub2HttpError && err.status === 401) {
@@ -173,6 +216,7 @@ authRoutes.get('/session', optionalAuth, async (c) => {
       },
       groups: [],
       availableImageModels: [CONFIG.sub2apiDefaultImageModel],
+      availableChatModels: [CONFIG.sub2apiDefaultChatModel],
     })
   }
 })
