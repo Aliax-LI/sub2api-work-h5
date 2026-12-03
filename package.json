@@ -2,11 +2,12 @@
   "name": "sub2api-work-h5",
   "private": true,
   "scripts": {
-    "dev": "pnpm --parallel -r dev",
+    "dev": "pnpm --filter @guangxia/shared build && pnpm --parallel -r dev",
     "dev:web": "pnpm --filter @guangxia/web dev",
     "dev:server": "pnpm --filter @guangxia/server dev",
     "build:web": "pnpm --filter @guangxia/web build",
     "build": "pnpm -r build",
+    "start": "node apps/server/dist/index.js",
     "typecheck": "pnpm -r typecheck",
     "clean:templates": "node apps/server/scripts/clean-templates.mjs"
   }

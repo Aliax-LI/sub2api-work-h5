@@ -33,11 +33,16 @@ const sessionMetaCache = new Map<
 >()
 
 function writeSessionCookie(c: Parameters<typeof setCookie>[0], rawToken: string) {
+  const forwardedProto = (c.req.header('x-forwarded-proto') || '')
+    .split(',')[0]
+    .trim()
+  const isHttps =
+    forwardedProto === 'https' || c.req.url.startsWith('https://')
   setCookie(c, CONFIG.sessionCookieName, rawToken, {
     path: '/',
     httpOnly: true,
     sameSite: 'Lax',
-    secure: CONFIG.nodeEnv === 'production',
+    secure: isHttps,
     maxAge: CONFIG.sessionMaxAgeSec,
   })
 }

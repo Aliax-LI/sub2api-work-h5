@@ -1,21 +1,56 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:15
+    container_name: guangxia-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-guangxia}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-guangxia}
       POSTGRES_DB: ${POSTGRES_DB:-guangxia}
-    ports:
-      - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./apps/server/db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-guangxia}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-guangxia} -d ${POSTGRES_DB:-guangxia}"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 15
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: guangxia-studio:latest
+    container_name: guangxia-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-3100}:3100"
+    environment:
+      NODE_ENV: production
+      PORT: 3100
+      DATABASE_URL: postgresql://${POSTGRES_USER:-guangxia}:${POSTGRES_PASSWORD:-guangxia}@postgres:5432/${POSTGRES_DB:-guangxia}
+      SUB2API_BASE_URL: ${SUB2API_BASE_URL:-https://sub2api.e2mai3lzz.top}
+      SUB2API_APP_KEY_NAME: ${SUB2API_APP_KEY_NAME:-光匣}
+      SUB2API_DEFAULT_GROUP_ID: ${SUB2API_DEFAULT_GROUP_ID:-12}
+      SUB2API_DEFAULT_GROUP_NAME: ${SUB2API_DEFAULT_GROUP_NAME:-限时特价}
+      SUB2API_DEFAULT_IMAGE_MODEL: ${SUB2API_DEFAULT_IMAGE_MODEL:-gpt-image-2.5}
+      SUB2API_DEFAULT_CHAT_MODEL: ${SUB2API_DEFAULT_CHAT_MODEL:-auto}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      STORAGE_LOCAL_DIR: /app/data/uploads
+      STORAGE_PUBLIC_PREFIX: /uploads
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+      COMMUNITY_REVIEW_MODE: ${COMMUNITY_REVIEW_MODE:-auto}
+    volumes:
+      - ./data/uploads:/app/data/uploads
+      - ./apps/server/db/init:/app/apps/server/db/init:ro
 
 volumes:
   pg_data:

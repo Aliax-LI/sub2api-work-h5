@@ -93,6 +93,74 @@ app.route('/api', imageRoutes)
 app.route('/api', chatRoutes)
 app.route('/api', inspirationRoutes)
 
+// Serve built PWA frontend (`apps/web/dist`) + SPA fallback in production
+const webDistDir = path.resolve(CONFIG.sqlInitDir, '../../web/dist')
+const MIME_BY_EXT: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+app.get('*', async (c) => {
+  const reqPath = c.req.path
+  if (reqPath.startsWith('/api/') || reqPath === '/api') {
+    return c.json({ error: 'Not Found' }, 404)
+  }
+
+  const cleanRel = reqPath.replace(/^\/+/, '').replace(/\.\./g, '')
+  const candidate = path.join(webDistDir, cleanRel || 'index.html')
+
+  try {
+    const stat = await fs.stat(candidate)
+    if (stat.isFile()) {
+      const buf = await fs.readFile(candidate)
+      const ext = path.extname(candidate).toLowerCase()
+      const contentType = MIME_BY_EXT[ext] || 'application/octet-stream'
+      const immutableAsset = reqPath.startsWith('/assets/')
+      return new Response(new Uint8Array(buf), {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Cache-Control': immutableAsset
+            ? 'public, max-age=31536000, immutable'
+            : 'no-cache',
+        },
+      })
+    }
+  } catch {
+    // Fall through to SPA index.html if path looks like a client route
+  }
+
+  if (path.extname(cleanRel)) {
+    return c.notFound()
+  }
+
+  try {
+    const indexBuf = await fs.readFile(path.join(webDistDir, 'index.html'))
+    return new Response(new Uint8Array(indexBuf), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      },
+    })
+  } catch {
+    return c.notFound()
+  }
+})
+
 async function main() {
   await fs.mkdir(CONFIG.storageLocalDir, { recursive: true })
   await bootstrapDatabase()

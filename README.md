@@ -85,9 +85,20 @@ pnpm dev
 # 全仓类型检查
 pnpm typecheck
 
-# 构建全部包 (@guangxia/server + @guangxia/web)
+# 构建全部包 (@guangxia/shared + @guangxia/server + @guangxia/web)
 pnpm build
 ```
+
+### 5. Docker 一键生产部署
+
+项目内置多阶段 `Dockerfile` 与 `docker-compose.yml`，单容器同时托管构建后的 H5 / PWA 前端静态资源与 Hono BFF 接口，并自动编排 PostgreSQL 数据库与 21,149 条灵感模板初始化：
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+启动后默认监听宿主机 `http://<SERVER_IP>:3100`（可通过 `.env` 中的 `APP_PORT` 自定义端口）。
 
 ## 环境变量说明
 
